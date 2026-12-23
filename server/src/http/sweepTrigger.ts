@@ -1,4 +1,4 @@
-import { verify as verifyEd, createPublicKey, createHash, timingSafeEqual } from "node:crypto";
+import { verify as verifyEd, createPublicKey, createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Config } from "../config.js";
 
 /**
@@ -22,7 +22,6 @@ import type { Config } from "../config.js";
  * papered over. The Railway worker fallback has no such window.
  */
 
-const QSTASH_PUBLISH_URL = "https://qstash.upstash.io/v2/publish";
 
 export interface SweepPublisher {
   /** Fire a deduplicated immediate sweep wake-up. */
@@ -41,14 +40,16 @@ export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
 
   async function publish(body: object, headers: Record<string, string>): Promise<void> {
     try {
-      const res = await fetch(QSTASH_PUBLISH_URL, {
+      // Path-style publish (the JSON body format fails on the EU endpoint).
+      const publishUrl = `${cfg.qstashUrl}/v2/publish/${callback}`;
+      const res = await fetch(publishUrl, {
         method: "POST",
         headers: {
           authorization: `Bearer ${token}`,
-          "content-type": "application/json",
+          "content-type": "text/plain",
           ...headers,
         },
-        body: JSON.stringify(body),
+        body: typeof body === "object" && "body" in body ? String(body.body) : JSON.stringify(body),
         signal: AbortSignal.timeout(2000),
       });
       if (!res.ok) {
@@ -95,9 +96,9 @@ export async function earliestDueMs(db: import("../db/sql.js").Db): Promise<numb
 }
 
 /**
- * Verify an Upstash QStash callback signature: a JWS compact JWT signed
- * with the account's Ed25519 signing key, whose payload pins the
- * request body hash. No dependency — node:crypto verifies Ed25519.
+ * Verify an Upstash QStash callback signature: a JWS compact JWT.
+ * The global endpoint uses Ed25519 (EdDSA); the EU endpoint uses HS256
+ * (HMAC-SHA256). Both are verified — the body hash is always pinned.
  */
 export function verifyQstashSignature(
   token: string | undefined,
@@ -112,33 +113,13 @@ export function verifyQstashSignature(
   if (parts.length !== 3) return { ok: false, reason: "Malformed signature token." };
   const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
 
-  const tryKey = (signingKey: string): boolean => {
-    let rawKey: Buffer;
-    try {
-      rawKey = Buffer.from(signingKey, "base64");
-    } catch {
-      return false;
-    }
-    if (rawKey.length !== 32) return false;
-    // Wrap the raw Ed25519 public key in an SPKI header for node:crypto.
-    const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), rawKey]);
-    const publicKey = createPublicKey({ key: spki, format: "der", type: "spki" });
-    const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "utf8");
-    let sig: Buffer;
-    try {
-      sig = Buffer.from(sigB64, "base64url");
-    } catch {
-      return false;
-    }
-    try {
-      return verifyEd(null, signingInput, publicKey, sig);
-    } catch {
-      return false;
-    }
-  };
-
-  const verified = tryKey(currentSigningKey) || (nextSigningKey ? tryKey(nextSigningKey) : false);
-  if (!verified) return { ok: false, reason: "Signature does not match a valid signing key." };
+  // Decode the header to determine the algorithm.
+  let header: { alg?: string };
+  try {
+    header = JSON.parse(Buffer.from(headerB64, "base64url").toString("utf8"));
+  } catch {
+    return { ok: false, reason: "Malformed signature header." };
+  }
 
   let payload: { exp?: number; iss?: string; body?: string };
   try {
@@ -146,19 +127,69 @@ export function verifyQstashSignature(
   } catch {
     return { ok: false, reason: "Malformed signature payload." };
   }
+
   if (payload.iss !== "Upstash") return { ok: false, reason: "Unexpected issuer." };
   if (typeof payload.exp !== "number" || payload.exp * 1000 < now) {
     return { ok: false, reason: "Signature expired." };
   }
-  // The token pins the request body — verify it end to end.
   if (typeof payload.body !== "string") {
     return { ok: false, reason: "Signature payload missing body hash." };
   }
+
+  // The token pins the request body — verify it end to end.
   const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("base64");
   const expected = Buffer.from(payload.body);
   const actual = Buffer.from(bodyHash);
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
     return { ok: false, reason: "Body hash mismatch." };
   }
+
+  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "utf8");
+  let sig: Buffer;
+  try {
+    sig = Buffer.from(sigB64, "base64url");
+  } catch {
+    return { ok: false, reason: "Malformed signature bytes." };
+  }
+
+  const tryKey = (signingKey: string): boolean => {
+    if (header.alg === "HS256") {
+      // EU endpoint: HMAC-SHA256. Try both the raw key bytes (the key may
+      // be a plain string, not base64) and base64-decoded.
+      const raw = Buffer.from(signingKey, "utf8");
+      const computed1 = createHmac("sha256", raw).update(signingInput).digest();
+      if (sig.length === computed1.length && timingSafeEqual(sig, computed1)) return true;
+
+      try {
+        const b64 = Buffer.from(signingKey, "base64");
+        const computed2 = createHmac("sha256", b64).update(signingInput).digest();
+        if (sig.length === computed2.length && timingSafeEqual(sig, computed2)) return true;
+      } catch {
+        // Not valid base64 — the raw attempt above was the right one.
+      }
+      return false;
+    }
+    if (header.alg === "EdDSA") {
+      // Global endpoint: the signing key is an Ed25519 public key (base64).
+      let rawKey: Buffer;
+      try {
+        rawKey = Buffer.from(signingKey, "base64");
+      } catch {
+        return false;
+      }
+      if (rawKey.length !== 32) return false;
+      const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), rawKey]);
+      const publicKey = createPublicKey({ key: spki, format: "der", type: "spki" });
+      try {
+        return verifyEd(null, signingInput, publicKey, sig);
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const verified = tryKey(currentSigningKey) || (nextSigningKey ? tryKey(nextSigningKey) : false);
+  if (!verified) return { ok: false, reason: "Signature does not match a valid signing key." };
   return { ok: true };
 }

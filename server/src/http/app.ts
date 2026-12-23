@@ -45,9 +45,9 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
   );
 
   app.addContentTypeParser("*", { parseAs: "string" }, (req, body, done) => {
-    if (req.url.startsWith("/internal/sweep")) {
+    if (req.url.includes("internal/sweep")) {
       // The QStash callback body stays a raw string for signature
-      // verification.
+      // verification (matches both /internal/sweep and /api/internal/sweep).
       done(null, body as string);
       return;
     }
@@ -86,23 +86,24 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
 
   // QStash-triggered sweep (production execution model). The route is
   // authenticated by Upstash's Ed25519 signature — never by obscurity.
+  // Registered at both the canonical path and the Vercel-rewritten path
+  // so the same code serves local and deployed modes.
   const publisher = makeSweepPublisher(cfg);
   const engine = new DeliveryEngine(db, cfg);
 
-  app.post("/internal/sweep", async (req, reply) => {
+  const sweepHandler = async (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
     if (cfg.sweepTrigger === "qstash") {
       const key = cfg.qstashCurrentSigningKey;
       if (!key) return reply.status(500).send({ error: "Sweep not configured." });
       const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? "");
-      const verified = verifyQstashSignature(
-        req.headers["upstash-signature"] as string | undefined,
-        key,
-        cfg.qstashNextSigningKey,
-        raw,
-      );
+      const sig = req.headers["upstash-signature"] as string | undefined;
+      console.log(`[sweep] callback received: sig=${sig ? sig.substring(0, 20) + "..." : "MISSING"} body=${raw.substring(0, 30)}`);
+      const verified = verifyQstashSignature(sig, key, cfg.qstashNextSigningKey, raw);
       if (!verified.ok) {
+        console.log(`[sweep] signature rejected: ${verified.reason}`);
         return reply.status(401).send({ error: `Refused: ${verified.reason}` });
       }
+      console.log("[sweep] signature verified, running sweep");
     }
 
     // Run available work within the function's time budget. Anything
@@ -123,7 +124,10 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
       await publisher.scheduleNext(due);
     }
     return { ok: true, claimed: total };
-  });
+  };
+
+  app.post("/internal/sweep", sweepHandler);
+  app.post("/api/internal/sweep", sweepHandler);
 
   // Ingest and playground sends publish an immediate, deduplicated
   // wake-up so accepted events are processed within seconds.

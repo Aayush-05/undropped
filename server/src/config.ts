@@ -62,6 +62,8 @@ export interface Config {
   sweepCallbackUrl: string | null;
   /** Server-side demo access code; unset in local dev. */
   demoAccessCode: string | null;
+  /** QStash REST endpoint (EU region uses a different base URL). */
+  qstashUrl: string | null;
 }
 
 export function loadConfig(): Config {
@@ -97,6 +99,7 @@ export function loadConfig(): Config {
     qstashNextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY ?? null,
     sweepCallbackUrl: process.env.SWEEP_CALLBACK_URL ?? null,
     demoAccessCode: process.env.DEMO_ACCESS_CODE ?? null,
+    qstashUrl: process.env.QSTASH_URL ?? "https://qstash.upstash.io",
   };
 }
 

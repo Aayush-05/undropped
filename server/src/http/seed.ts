@@ -34,6 +34,7 @@ export async function ensurePlayground(db: Db, cfg: Config): Promise<void> {
       VALUES (${uuidv7()}, ${sim.name},
               ${`${cfg.publicBaseUrl}/simulators/${sim.name}`},
               'playground.', ${sim.timeoutMs}, ${sim.concurrency})
-      ON CONFLICT (name) DO NOTHING`;
+      ON CONFLICT (name) DO UPDATE SET
+        url = EXCLUDED.url`;
   }
 }

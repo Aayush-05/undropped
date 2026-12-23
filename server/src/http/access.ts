@@ -19,7 +19,13 @@ import type { FastifyInstance } from "fastify";
  * playground send).
  */
 
-const PUBLIC_API_ROUTES = new Set(["/api/health", "/api/session"]);
+const PUBLIC_API_ROUTES = new Set([
+  "/api/health",
+  "/api/session",
+  // QStash authenticates via Ed25519 signature, not the demo code.
+  "/api/internal/sweep",
+  "/internal/sweep",
+]);
 
 const SESSION_COOKIE = "undropped_demo";
 const SESSION_MAX_AGE_SECONDS = 14 * 24 * 60 * 60; // the evaluation window
