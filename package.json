@@ -1,10 +1,27 @@
 {
   "name": "undropped",
   "private": true,
+  "type": "module",
   "workspaces": [
-    "web"
+    "web",
+    "server"
   ],
+  "scripts": {
+    "lint": "eslint web/src server/src server/test",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "eslint": "^9.18.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "typescript-eslint": "^8.20.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "fsevents@2.3.3": true
   }
 }

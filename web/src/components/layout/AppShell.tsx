@@ -19,36 +19,69 @@ const NAV = [
   { to: "/playground", label: "Playground", icon: FlaskConical },
 ] as const;
 
-function useIsActive(to: string) {
-  const { pathname } = useLocation();
-  if (to === "/") return pathname === "/";
-  return pathname.startsWith(to);
-}
-
-function SidebarNav() {
+/** One nav item = one component, so the location hook runs per item. */
+function NavItem({
+  item,
+  active,
+  variant,
+}: {
+  item: (typeof NAV)[number];
+  active: boolean;
+  variant: "sidebar" | "bottom";
+}) {
+  const Icon = item.icon;
   return (
-    <nav className="mt-7 flex flex-col gap-0.5" aria-label="Primary">
-      {NAV.map((item) => {
-        const active = useIsActive(item.to);
-        const Icon = item.icon;
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            aria-current={active ? "page" : undefined}
-            className={cn(
+    <NavLink
+      to={item.to}
+      aria-current={active ? "page" : undefined}
+      className={
+        variant === "sidebar"
+          ? cn(
               "flex h-8 items-center gap-2.5 rounded-sm px-3 text-sm transition-colors duration-100",
               active
                 ? "bg-subtle font-medium text-ink"
                 : "text-ink-2 hover:bg-subtle/60 hover:text-ink",
+            )
+          : cn(
+              "flex min-w-0 flex-col items-center justify-center gap-1 px-1",
+            )
+      }
+    >
+      {variant === "sidebar" && (
+        <>
+          <Icon className={cn("h-4 w-4", active ? "text-ink" : "text-ink-3")} />
+          {item.label}
+        </>
+      )}
+      {variant === "bottom" && (
+        <>
+          <Icon
+            className={cn("h-[18px] w-[18px] shrink-0", active ? "text-ink" : "text-ink-3")}
+          />
+          <span
+            className={cn(
+              "max-w-full truncate text-[10px] leading-none",
+              active ? "font-medium text-ink" : "text-ink-3",
             )}
           >
-            <Icon className={cn("h-4 w-4", active ? "text-ink" : "text-ink-3")} />
             {item.label}
-          </NavLink>
-        );
+          </span>
+        </>
+      )}
+    </NavLink>
+  );
+}
+
+/** Small wrapper so each item owns its own hook call. */
+function NavList({ variant }: { variant: "sidebar" | "bottom" }) {
+  const { pathname } = useLocation();
+  return (
+    <>
+      {NAV.map((item) => {
+        const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+        return <NavItem key={item.to} item={item} active={active} variant={variant} />;
       })}
-    </nav>
+    </>
   );
 }
 
@@ -75,9 +108,6 @@ function FixturePreviewBlock() {
             aria-pressed={scenario === o.id}
             className={cn(
               "h-5 rounded-[3px] text-2xs font-medium transition-colors duration-100",
-              o.id === "loading" || o.id === "error"
-                ? "col-span-1"
-                : "",
               scenario === o.id
                 ? "bg-surface text-ink shadow-sm"
                 : "text-ink-3 hover:text-ink",
@@ -109,40 +139,6 @@ function MobileTopBar() {
   );
 }
 
-function MobileBottomNav() {
-  return (
-    <nav
-      className="fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
-      aria-label="Primary"
-    >
-      {NAV.map((item) => {
-        const active = useIsActive(item.to);
-        const Icon = item.icon;
-        return (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            aria-current={active ? "page" : undefined}
-            className="flex min-w-0 flex-col items-center justify-center gap-1 px-1"
-          >
-            <Icon
-              className={cn("h-[18px] w-[18px] shrink-0", active ? "text-ink" : "text-ink-3")}
-            />
-            <span
-              className={cn(
-                "max-w-full truncate text-[10px] leading-none",
-                active ? "font-medium text-ink" : "text-ink-3",
-              )}
-            >
-              {item.label}
-            </span>
-          </NavLink>
-        );
-      })}
-    </nav>
-  );
-}
-
 export function AppShell() {
   return (
     <div className="min-h-dvh bg-bg">
@@ -151,7 +147,9 @@ export function AppShell() {
           <Mark className="h-5 w-5" />
           <Wordmark className="text-base" />
         </span>
-        <SidebarNav />
+        <nav className="mt-7 flex flex-col gap-0.5" aria-label="Primary">
+          <NavList variant="sidebar" />
+        </nav>
         <FixturePreviewBlock />
       </aside>
 
@@ -162,7 +160,12 @@ export function AppShell() {
         </main>
       </div>
 
-      <MobileBottomNav />
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 grid h-16 grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+        aria-label="Primary"
+      >
+        <NavList variant="bottom" />
+      </nav>
     </div>
   );
 }

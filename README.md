@@ -2,26 +2,153 @@
 
 **Every event accounted for.**
 
-Webhook reliability and recovery infrastructure for engineering teams. External
-providers (Stripe, Shopify, GitHub, anything) POST events to unique ingestion
-endpoints. undropped persists every accepted event before acknowledging it,
-fans each event out to independent delivery jobs — one per destination — and
-retries failures with bounded exponential backoff until they are delivered or
-exhausted. Every attempt is recorded. Failures are grouped into
-destination-scoped incidents so recovery is a decision, not an investigation.
+Webhook reliability and recovery infrastructure for engineering teams.
+External providers POST events to unique ingestion endpoints; undropped
+persists every accepted event in the same transaction that creates its
+per-destination delivery jobs, then delivers asynchronously with bounded
+exponential backoff, per-destination concurrency limits and full attempt
+history. Failures group into destination incidents (M4) so recovery is a
+decision, not an investigation.
 
-> At-least-once delivery. Never exactly-once. Consumers should deduplicate on
-> the stable delivery and event identifiers included with every request.
+> **Delivery semantics: at-least-once.** Not exactly-once. If a
+> destination processes a request but the worker dies before recording
+> the response, the delivery is retried and may arrive twice. Every
+> request carries `undropped-event-id`, `undropped-delivery-id` (stable
+> across retries and replay cycles) and `undropped-attempt-id`
+> (unique per attempt) — consumers should deduplicate on the delivery id.
+> Durable **acceptance** (the event is stored before the 202) is a
+> different guarantee from successful **delivery**; undropped claims the
+> former absolutely and the latter at-least-once.
 
 ## Status
 
-Milestone 1 (Discovery) complete. The application is specified and designed,
-not yet implemented. See:
+- Milestone 1 (discovery) ✅ — `docs/RESEARCH.md`, hosting verified.
+- Milestone 2 (design) ✅ — design system + five screens; fixture UI in
+  `web/`, screenshots in `docs/screenshots/`.
+- Milestone 3 (core engineering) ✅ — durable ingestion, delivery engine
+  with claim/lease/reclaim, retry policy, SSRF guards, 40 tests against
+  real PostgreSQL. The dashboard is still fixture-backed until M4.
 
-- [`docs/RESEARCH.md`](docs/RESEARCH.md) — competitive research, verified
-  findings with sources, and open hypotheses.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — lightweight decision log.
-- [`docs/PLAN.md`](docs/PLAN.md) — execution milestones and effort budget.
+## Repository layout
+
+```
+server/        Fastify HTTP server + delivery engine + worker + tests
+  src/
+    http/        ingest routes, admin API
+    engine/      sweep (claim/lease/reclaim), deliver, retry, ssrf
+    db/          postgres.js client, migrations runner, uuidv7
+  migrations/    SQL schema
+  test/          integration suite (real Postgres + real HTTP servers)
+web/            React + Vite + Tailwind SPA (fixture UI until M4)
+docs/           research, decisions, design system, plan
+```
+
+## Local setup
+
+Requirements: Node ≥ 20, PostgreSQL ≥ 14 (Homebrew works:
+`brew services start postgresql@16`).
+
+```bash
+npm install
+
+# Databases (dev + test)
+createdb undropped_dev
+createdb undropped_test
+
+# Schema — deploy order is always SQL → server/worker → app
+npm run migrate --workspace server
+
+# Server + worker (two processes by design)
+npm run build --workspace server
+npm run dev --workspace server          # http://localhost:8787
+npm run dev:worker --workspace server   # delivery engine loop
+```
+
+Environment variables: see `server/.env.example`. Everything is tunable
+(retry schedule, timeouts, concurrency, lease, limits). The demo retry
+schedule (2s…32s, 6 attempts, exhaustion ≈ 62s) is intentionally fast so
+failure states are observable; production recommendations are in the
+table below.
+
+### Retry schedule: demo vs production
+
+| | Demo (default) | Production recommendation |
+|---|---|---|
+| Backoff | 2, 4, 8, 16, 32s ±20% jitter | 5m, 30m, 2h, 5h, 10h, 10h (Svix-class) |
+| Max attempts | 6 | 8 |
+| `Retry-After` honored | capped at 60s | capped at 7 days |
+| Terminal | `failed` ≈ 62s after arrival | `failed` ≈ 27h after arrival |
+
+### Try it
+
+```bash
+TOKEN=$(psql -d undropped_dev -tAc \
+  "INSERT INTO ingest_endpoints (id, token, name) \
+   VALUES (gen_random_uuid(), 'ep_demo', 'demo') RETURNING token")
+
+curl -X POST localhost:8787/api/destinations \
+  -H 'content-type: application/json' \
+  -d '{"name":"orders","url":"https://your-service.example/webhook"}'
+
+curl -X POST localhost:8787/ingest/$TOKEN \
+  -H 'content-type: application/json' \
+  -d '{"type":"order.created","amount":4200}'
+```
+
+## Reliability guarantees (established by tests, not claims)
+
+`npm test` runs 49 tests against real PostgreSQL and real local HTTP
+destination servers — no database mocks. The integration suite verifies:
+
+1. 100 events accepted in parallel are durably stored within 10s.
+2. A failing destination never blocks a healthy one for the same event.
+3. Failed deliveries retry automatically with backoff.
+4. A recovered destination receives its queued deliveries.
+5. Exhausted deliveries enter terminal `failed` and never retry again.
+6. Manual replay works for one and many eligible deliveries, as a new
+   retry cycle with preserved history.
+7. Interrupted workers are recovered: expired claims are reclaimed,
+   unobserved attempts are marked `interrupted`, late completions are
+   fenced out by the lease.
+8. Slow destinations do not block unrelated deliveries (per-destination
+   concurrency, deferred claims released).
+9. Attempt history matches the requests the destination actually
+   received, with stable delivery ids and unique attempt ids.
+10. Unsafe destination configuration (loopback, private, link-local,
+    ULA, unresolvable, non-http, credentialed URLs) is rejected, at
+    validation time and again at request time.
+
+## Validation
+
+```bash
+npm run lint        # eslint (typescript-eslint + react-hooks)
+npm run typecheck   # both workspaces
+npm run build       # both workspaces (production)
+npm test            # web fixture tests + server integration suite
+```
+
+Tests require `undropped_test` and a running local PostgreSQL; the suite
+creates the database and applies migrations automatically.
+
+## Known limitations (honest)
+
+- **Per-process rate limiting and per-process destination concurrency.**
+  Multiple worker processes each enforce their own limits. The claim
+  protocol still prevents double-delivery across processes; only the
+  fairness caps are per-process.
+- **Admin API is unauthenticated in local dev.** The deployed demo adds
+  an access code (M6). Self-hosters should put it behind their own
+  auth until then.
+- **In-memory event-type routing:** destinations are filtered in the
+  ingest process (a handful of rows); fine at this scale, not a
+  subscription engine.
+- **SSRF guard:** validation-time + request-time DNS resolution with
+  redirect refusal. The residual rebinding window is the request itself.
+  The deployed demo additionally restricts destinations to simulated
+  endpoints.
+- **Duplicate ingestion is not deduplicated** (two identical POSTs are
+  two events, by design — matching provider behavior). Consumers
+  deduplicate deliveries on `undropped-delivery-id`.
 
 ## License
 

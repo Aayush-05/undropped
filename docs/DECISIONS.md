@@ -60,3 +60,39 @@ implemented before then.
 - **D10 — 2026-12-23 — QStash is a wake-up bell, never the delivery
   engine.** The product's own delivery, retry, and attempt logic is ours;
   we do not delegate to an existing webhook platform. *Decided.*
+
+## 2026-12-23 — Milestone 3: core engineering
+
+- **D11 — Postgres as the job store; leases generated in application
+  code.** `FOR UPDATE SKIP LOCKED` claims with a `lease_expires_at`
+  fence. The lease timestamp is computed in JS and stored exactly — a
+  Postgres-computed `now()+interval` carries microsecond precision a JS
+  Date round-trip truncates, which silently breaks the fence (found by
+  the tests, fixed at the root). *Implemented.*
+- **D12 — Attempt rows open at claim, close on observation.** Each
+  attempt is inserted `in_progress` when the request starts, updated with
+  the observed outcome, and marked `interrupted` by reclaim if the worker
+  died mid-request. Attempt counts count *starts*; the unobserved crash
+  case is visible as `interrupted`, never silently missing. *Implemented.*
+- **D13 — Replay is a new cycle.** Manual replay (single or scoped bulk)
+  moves eligible deliveries (`failed`/`awaiting_retry` only — never
+  delivered) back to `pending` with `cycle+1`, `attempt_count=0`, full
+  history preserved in `attempts`. *Implemented.*
+- **D14 — Terminal failure.** Retryable failures back off 2/4/8/16/32s ±20%
+  (demo); after 6 attempts the delivery is `failed` with
+  `Retries exhausted — …` and never retries again until replayed.
+  Non-retryable responses (other 4xx, 3xx — redirects are never followed)
+  fail immediately. `Retry-After` honored, capped. *Implemented.*
+- **D15 — SSRF posture.** Validation-time DNS+range checks, request-time
+  re-resolution, `redirect: "error"`, per-IP ingest rate limiting, 256KB
+  payload cap, 4KB response cap, header redaction at ingest, sensitive
+  destination headers masked on read. `ALLOW_PRIVATE_DESTINATION_HOSTS`
+  exists only for local dev/tests. *Implemented.*
+- **D16 — Known limitations, documented rather than hidden:** per-process
+  rate/concurrency limits, unauthenticated admin API in dev (M6 adds the
+  demo access code), ingest fan-out resolved in-process, residual DNS
+  rebinding window, no ingest-level deduplication. *Documented.*
+- **D17 — Test contract.** The ten required behaviors plus duplicates,
+  concurrent engines, lease expiry with late completion, rate limiting,
+  payload caps and header redaction — all against real PostgreSQL and
+  real local HTTP servers, no DB mocks. 49 tests green. *Implemented.*

@@ -104,6 +104,41 @@ clean at 320/375/390/430/1440; contrast audit failed tertiary ink
 set retained in `docs/screenshots/m2/`); decisions and rationale recorded
 in `docs/DESIGN.md` for PRODUCT.md.
 
+## 2026-12-23 — Milestone 2 close-out
+
+**Prompt 013 (human).** Milestone 2 approved after visual review; design
+system frozen; four minor items recorded in `docs/BACKLOG.md` (320px
+Destinations label, ultra-wide max width, per-delivery exhaustion copy,
+error-state durability wording). Proceed to Milestone 3 with engineering
+correctness prioritized over speed; all critical guarantees via
+executable integration tests against real PostgreSQL; linting added;
+Git discipline maintained; stop after the milestone.
+
+## 2026-12-23 — Milestone 3: core engineering
+
+**Prompt 014 (AI-initiated, implementation).** Built `server/`: Fastify
+ingest + admin API, a transport-agnostic `DeliveryEngine` (claim with
+`FOR UPDATE SKIP LOCKED`, app-generated leases, deferred-claim release,
+reclaim of expired claims, per-destination + global concurrency), the
+delivery client (timeouts, redirect refusal, capped response reads,
+idempotency headers), the retry policy (backoff, classification,
+Retry-After), SSRF guards (validation-time + request-time resolution,
+range checks), migrations, uuidv7 ids, and the standalone worker loop.
+
+**Prompt 015 (AI-initiated, verification-first debugging).** The
+integration suite (real PostgreSQL, real local HTTP destinations, no DB
+mocks) found three genuine engine defects before they could ship:
+(1) lease-fence precision loss — a `now()`-based lease carries
+microseconds a JS Date round-trips to milliseconds, so every completion
+silently "lost the race"; leases are now generated in application code
+and stored exactly; (2) jsonb columns arrive as strings from
+postgres.js — the engine was double-encoding payloads (caught by the
+attempt-history test asserting the destination's received body);
+(3) an invalid `IN (array)` in bulk replay. Lint caught a real
+rules-of-hooks violation in the mobile nav. All fixed at the root,
+pinned by tests: 49/49 green (40 server integration/policy/ssrf + 9 web
+fixture regression).
+
 ## 2026-12-23 — Milestone 2 final refinement and validation
 
 **Prompt 011 (human, final review brief).** Master prompt remains
