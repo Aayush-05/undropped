@@ -11,14 +11,16 @@ import { uuidv7 } from "../db/ids.js";
  *   failure while none is open.
  * - `recovering` while automatic retries are in flight.
  * - `needs_intervention` once any delivery exhausts its attempts.
- * - Resolved after `incidentQuietMs` with no unfinished deliveries
- *   (pending/awaiting_retry/in_flight) for the destination. A later
- *   failure opens a NEW episode — episodes are never merged.
+ * - Resolved after `incidentQuietMs` with nothing unfinished AND
+ *   nothing in terminal failure — failed deliveries awaiting replay
+ *   keep the episode open, because that is precisely the intervention
+ *   the workspace exists to surface. A later failure opens a NEW
+ *   episode; episodes are never merged.
  * - Counts are never stored here; the API derives them from deliveries
  *   and attempts so they cannot drift.
  */
 
-type Tx = postgres.TransactionSql<{}>;
+type Tx = postgres.TransactionSql<Record<string, unknown>>;
 
 /** Retryable failure or terminal exhaustion for this destination. */
 export async function noteFailure(
@@ -59,11 +61,14 @@ export async function noteSuccess(
 
 /**
  * Resolve quiet episodes. Runs inside the sweep, after reclaim. An
- * episode closes only when nothing for that destination is unfinished —
- * deliveries still pending, awaiting retry or in flight keep it open,
- * regardless of who created them.
+ * episode closes only when NOTHING for that destination is unfinished
+ * AND nothing sits in terminal failure — failed deliveries awaiting
+ * replay keep the episode in needs_intervention, because that is
+ * precisely the intervention the workspace exists to surface.
  */
-export async function resolveQuietIncidents(db: postgres.Sql<{}>): Promise<number> {
+export async function resolveQuietIncidents(
+  db: postgres.Sql<Record<string, unknown>>,
+): Promise<number> {
   const rows = await db`
     UPDATE incidents SET status = 'resolved'::incident_status,
         closed_at = now(), updated_at = now()
@@ -72,7 +77,7 @@ export async function resolveQuietIncidents(db: postgres.Sql<{}>): Promise<numbe
         SELECT 1 FROM deliveries d
         WHERE d.destination_id = incidents.destination_id
           AND d.status IN ('pending'::delivery_status, 'awaiting_retry'::delivery_status,
-                           'in_flight'::delivery_status)
+                           'in_flight'::delivery_status, 'failed'::delivery_status)
       )
     RETURNING id`;
   return rows.length;

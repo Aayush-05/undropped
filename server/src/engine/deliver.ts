@@ -59,6 +59,10 @@ type LookupCallback = (
  * checked, the connection pinned to the first validated address. There
  * is no second, unvalidated resolution between check and connect — the
  * DNS rebinding window does not exist. Injectable for tests.
+ *
+ * Node's connection layer calls this with `options.all = true` when
+ * autoSelectFamily is on (the default on modern Node) and then expects
+ * the array form — both forms are handled.
  */
 export function makeValidatedLookup(
   allowPrivate: boolean,
@@ -70,7 +74,7 @@ export function makeValidatedLookup(
       });
     }),
 ) {
-  return (hostname: string, _opts: LookupOptions, cb: LookupCallback): void => {
+  return (hostname: string, opts: LookupOptions, cb: LookupCallback): void => {
     resolver(hostname)
       .then((addresses) => {
         if (addresses.length === 0) {
@@ -102,7 +106,12 @@ export function makeValidatedLookup(
             }
           }
         }
-        cb(null, addresses[0].address, addresses[0].family);
+        const first = addresses[0];
+        if (opts.all) {
+          cb(null, [{ address: first.address, family: first.family }]);
+        } else {
+          cb(null, first.address, first.family);
+        }
       })
       .catch((err) => cb(err as NodeJS.ErrnoException, "", 4));
   };

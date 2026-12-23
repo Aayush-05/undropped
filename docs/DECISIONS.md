@@ -95,4 +95,40 @@ implemented before then.
 - **D17 — Test contract.** The ten required behaviors plus duplicates,
   concurrent engines, lease expiry with late completion, rate limiting,
   payload caps and header redaction — all against real PostgreSQL and
-  real local HTTP servers, no DB mocks. 49 tests green. *Implemented.*
+  real local HTTP servers, no DB mocks. 49 tests green at M3 close.
+  *Implemented.*
+
+## 2026-12-24 — Milestone 4: integration
+
+- **D18 — Incidents are engine-transactional; counts are derived.**
+  Episode bookkeeping (open on first retryable failure, escalate on
+  exhaustion, quiet-close in the sweep) runs inside the same database
+  transaction as the delivery outcome. Counts are always derived from
+  deliveries at read time — never stored — so screens cannot disagree.
+  One open episode per destination; a later failure opens a new one;
+  episodes are never merged. *Implemented.*
+- **D19 — Terminal failures keep an episode in needs_intervention.**
+  Found during live end-to-end verification: episodes were auto-resolving
+  while failed deliveries still awaited replay, erasing the
+  intervention signal. Resolution now also requires no terminal-failed
+  deliveries. *Fixed with regression coverage.*
+- **D20 — SSRF hardening went transport-level.** The delivery client now
+  dials through a custom validated `lookup`: one DNS resolution, every
+  address range-checked, the socket pinned to the first validated
+  address — there is no second, unvalidated resolution, so the rebinding
+  window does not exist. Handles both callback forms node uses
+  (`all:true` array form included — caught live when `localhost`
+  resolved via IPv6). *Implemented, unit + integration covered.*
+- **D21 — Playground traffic is type-isolated.** Simulator destinations
+  filter on `playground.*` event types, so the test bench exercises the
+  real pipeline without mixing into real destinations. Simulator modes
+  are database state; failures, delays and recovery are real HTTP.
+  *Implemented.*
+- **D22 — Live sync is visibility-aware polling, 3s.** No overlapping
+  requests, no push infrastructure. Failed refreshes keep the last
+  known data and mark it stale (banner + retry action) instead of
+  flashing an error over a working screen; cold failures show the
+  designed error state. *Implemented, verified live.*
+- **D23 — Fixture data is dev-only.** The fixture switcher renders only
+  with `VITE_ENABLE_FIXTURES=1` and is labeled "(dev only)"; the normal
+  build always reads the real backend. *Implemented.*

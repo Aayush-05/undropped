@@ -18,6 +18,18 @@ export interface IncidentCounts {
   failed: number;
 }
 
+const SENSITIVE_HEADER_HINTS = ["auth", "key", "secret", "token", "cookie"];
+
+function maskSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    out[k] = SENSITIVE_HEADER_HINTS.some((h) => k.toLowerCase().includes(h))
+      ? "[set]"
+      : v;
+  }
+  return out;
+}
+
 function parseJson(value: unknown): unknown {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
@@ -48,10 +60,12 @@ async function incidentCounts(
     return rows[0];
   }
   // Resolved episode: frozen window — deliveries with any attempt inside.
+  // Delivered counts those that eventually succeeded (including via a
+  // later replay of this episode): they were affected by it and recovered.
   const rows = await db<IncidentCounts[]>`
     SELECT COUNT(DISTINCT d.event_id)::int AS events,
            COUNT(*)::int AS deliveries,
-           COUNT(*) FILTER (WHERE d.delivered_at IS NOT NULL AND d.delivered_at <= ${closedAt})::int AS delivered,
+           COUNT(*) FILTER (WHERE d.status = 'delivered')::int AS delivered,
            0 AS "awaitingRetry",
            COUNT(*) FILTER (WHERE d.status = 'failed')::int AS failed
     FROM deliveries d
@@ -158,7 +172,7 @@ async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<un
       timeoutMs: r.timeout_ms,
       concurrency: r.concurrency_limit,
       paused: r.paused,
-      headers: parseJson(r.headers) as Record<string, string>,
+      headers: maskSensitiveHeaders(parseJson(r.headers) as Record<string, string>),
       health,
       lastDeliveryAt: iso(r.last_delivery_at ?? undefined),
       counts24h: {
@@ -231,7 +245,21 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
     };
   });
 
-  app.get("/api/incidents", async () => incidentList(db));
+  app.get("/api/incidents", async () => {
+    const list = await incidentList(db);
+    return {
+      active: list.filter((i) => (i as { status: string }).status !== "resolved"),
+      resolved: list.filter((i) => (i as { status: string }).status === "resolved"),
+    };
+  });
+
+  /** Destinations with derived health — the shape the dashboard reads. */
+  app.get("/api/destinations", async () => {
+    const open = await db<IncidentRow[]>`
+      SELECT id, destination_id, status, opened_at, closed_at
+      FROM incidents WHERE status <> 'resolved'`;
+    return destinationList(db, open);
+  });
 
   /** Scoped replay for an episode — failed deliveries only. */
   app.post("/api/incidents/:id/replay", async (req, reply) => {

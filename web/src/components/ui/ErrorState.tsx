@@ -15,9 +15,9 @@ export function ErrorState({ resource }: { resource: string }) {
         </h2>
       </div>
       <p className="mt-2 max-w-md text-sm text-ink-2">
-        The request to the undropped API failed before a response arrived.
-        Accepted events remain stored — nothing is lost while this view is
-        unavailable.
+        The request to the undropped server failed before a response arrived.
+        Events accepted before this failure remain stored, and delivery
+        attempts continue in the worker independently of this view.
       </p>
       <Button
         size="sm"

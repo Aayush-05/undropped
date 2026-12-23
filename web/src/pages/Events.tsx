@@ -6,12 +6,20 @@ import { StatusDot, StatusChip } from "../components/ui/Status";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Button, buttonClass } from "../components/ui/Button";
 import { CopyButton } from "../components/ui/CopyButton";
+import { Dialog } from "../components/ui/Dialog";
 import { Input, Select } from "../components/ui/Field";
 import { ErrorState } from "../components/ui/ErrorState";
-import { EventListSkeleton, Skeleton } from "../components/ui/Skeleton";
-import { useFixtures } from "../fixtures/store";
-import type { WebhookEvent, Delivery, Attempt } from "../fixtures/types";
-import { deliveryMeta, eventRollup, outcomeMeta } from "../lib/status";
+import { EventListSkeleton } from "../components/ui/Skeleton";
+import {
+  useEventDetail,
+  useEvents,
+  useDestinations,
+  replayDelivery,
+  apiErrorMessage,
+  type EventDetail,
+  type EventListItem,
+} from "../api/data.js";
+import { deliveryMeta, outcomeMeta } from "../lib/status";
 import {
   absoluteTime,
   clockTime,
@@ -20,7 +28,6 @@ import {
   timeAgo,
 } from "../lib/time";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import { matchesEventFilter } from "../lib/filter";
 import { cn } from "../lib/cn";
 
 type StatusFilter = "all" | "delivered" | "awaiting" | "failed";
@@ -32,16 +39,10 @@ const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: "failed", label: "Failed" },
 ];
 
-function rollupMatches(rollup: ReturnType<typeof eventRollup>, filter: StatusFilter) {
-  if (filter === "all") return true;
-  if (filter === "awaiting") return rollup === "awaiting" || rollup === "in_flight";
-  return rollup === filter;
-}
-
-function failureLine(ev: WebhookEvent): { text: string; tone: "warn" | "danger" } | null {
+function rollupLabel(ev: EventListItem): { text: string; tone: "warn" | "danger" } | null {
   const failed = ev.deliveries.filter((d) => d.status === "failed");
-  const awaiting = ev.deliveries.filter(
-    (d) => d.status === "awaiting_retry" || d.status === "pending",
+  const awaiting = ev.deliveries.filter((d) =>
+    ["awaiting_retry", "pending"].includes(d.status),
   );
   if (failed.length > 0) {
     const d = failed[0];
@@ -65,13 +66,14 @@ function EventRow({
   selected,
   onSelect,
 }: {
-  ev: WebhookEvent;
+  ev: EventListItem;
   selected: boolean;
   onSelect: () => void;
 }) {
-  const failure = failureLine(ev);
+  const failure = rollupLabel(ev);
   return (
     <div
+      key={ev.id}
       role="button"
       tabIndex={0}
       aria-selected={selected}
@@ -111,7 +113,7 @@ function EventRow({
         </span>
         <span className="flex shrink-0 items-center gap-2" aria-hidden="true">
           {ev.deliveries.map((d) => {
-            const meta = deliveryMeta(d.status);
+            const meta = deliveryMeta(d.status as never);
             return (
               <StatusDot
                 key={d.id}
@@ -137,7 +139,7 @@ function EventRow({
       )}
       <span className="sr-only">
         {ev.deliveries
-          .map((d) => `${d.destinationName}: ${deliveryMeta(d.status).label}`)
+          .map((d) => `${d.destinationName}: ${deliveryMeta(d.status as never).label}`)
           .join(", ")}
       </span>
     </div>
@@ -147,12 +149,15 @@ function EventRow({
 /**
  * Attempt history as an aligned readout. Desktop renders a four-column
  * table; mobile stacks identity (attempt, time, code, latency) on one
- * line and the outcome below it, so nothing is unreadably squeezed.
- * The final attempt of an exhausted delivery says so — it never claims
- * another attempt is scheduled.
+ * line and the outcome below it.
  */
-function AttemptTable({ d }: { d: Delivery }) {
-  const exhausted = d.status === "failed";
+function AttemptTable({
+  attempts,
+  exhausted,
+}: {
+  attempts: NonNullable<EventDetail["deliveries"][number]["attempts"]>;
+  exhausted: boolean;
+}) {
   return (
     <div className="overflow-hidden rounded-sm border border-line">
       <div className="hidden grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] gap-x-2 border-b border-line bg-subtle/70 px-2.5 py-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3 sm:grid">
@@ -162,75 +167,79 @@ function AttemptTable({ d }: { d: Delivery }) {
         <span>outcome</span>
       </div>
       <ul>
-        {d.attempts.map((a, i) => (
-          <AttemptRow
-            key={a.id}
-            attempt={a}
-            isFinal={exhausted && i === d.attempts.length - 1}
-          />
-        ))}
+        {attempts.map((a, i) => {
+          const meta = outcomeMeta(a.outcome as never, a.statusCode);
+          const isFinal = exhausted && i === attempts.length - 1;
+          return (
+            <li
+              key={a.id}
+              className="border-b border-line px-2.5 py-1.5 text-xs last:border-0 hover:bg-subtle/50 sm:grid sm:grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-2"
+            >
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 sm:contents">
+                <span className="font-mono text-ink-3 tnum">{a.attemptNumber}</span>
+                <span className="font-mono text-ink-3">{clockTime(a.startedAt)}</span>
+                <span
+                  className={cn(
+                    "font-mono font-medium",
+                    meta.tone === "ok"
+                      ? "text-ok"
+                      : meta.tone === "danger"
+                        ? "text-danger"
+                        : "text-warn",
+                  )}
+                >
+                  {meta.code}
+                </span>
+                {a.latencyMs != null && (
+                  <span className="font-mono text-ink-3 tnum sm:hidden">
+                    {a.latencyMs}ms
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 flex min-w-0 items-baseline justify-between gap-2 sm:mt-0">
+                <span
+                  className={cn(
+                    "min-w-0 break-words",
+                    isFinal ? "font-medium text-danger" : "text-ink-2",
+                  )}
+                  title={a.detail ?? meta.reason}
+                >
+                  {isFinal
+                    ? "Retries exhausted — attempt limit reached"
+                    : a.outcome === "success"
+                      ? "delivered"
+                      : (a.detail ?? meta.reason)}
+                </span>
+                {a.latencyMs != null && (
+                  <span className="hidden shrink-0 font-mono text-ink-3 tnum sm:inline">
+                    {a.latencyMs}ms
+                  </span>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function AttemptRow({ attempt, isFinal }: { attempt: Attempt; isFinal: boolean }) {
-  const meta = outcomeMeta(attempt.outcome, attempt.statusCode);
-  return (
-    <li className="border-b border-line px-2.5 py-1.5 text-xs last:border-0 hover:bg-subtle/50 sm:grid sm:grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-2">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 sm:contents">
-        <span className="font-mono text-ink-3 tnum">{attempt.attemptNumber}</span>
-        <span className="font-mono text-ink-3">
-          {attempt.startedAt ? clockTime(attempt.startedAt) : "—"}
-        </span>
-        <span
-          className={cn(
-            "font-mono font-medium",
-            meta.tone === "ok"
-              ? "text-ok"
-              : meta.tone === "danger"
-                ? "text-danger"
-                : "text-warn",
-          )}
-        >
-          {meta.code}
-        </span>
-        {attempt.latencyMs != null && (
-          <span className="font-mono text-ink-3 tnum sm:hidden">
-            {attempt.latencyMs}ms
-          </span>
-        )}
-      </div>
-      <div className="mt-1 flex min-w-0 items-baseline justify-between gap-2 sm:mt-0">
-        <span
-          className={cn("min-w-0 break-words", isFinal ? "font-medium text-danger" : "text-ink-2")}
-          title={isFinal ? "Retries exhausted — attempt limit reached" : meta.reason}
-        >
-          {isFinal
-            ? "Retries exhausted — attempt limit reached"
-            : attempt.outcome === "success"
-              ? "delivered"
-              : meta.reason}
-        </span>
-        {attempt.latencyMs != null && (
-          <span className="hidden shrink-0 font-mono text-ink-3 tnum sm:inline">
-            {attempt.latencyMs}ms
-          </span>
-        )}
-      </div>
-    </li>
-  );
-}
-
-function DeliveryBlock({ d }: { d: Delivery }) {
-  const meta = deliveryMeta(d.status);
+function DeliveryBlock({
+  d,
+  onReplay,
+}: {
+  d: NonNullable<EventDetail["deliveries"][number]>;
+  onReplay: (deliveryId: string, destinationName: string) => void;
+}) {
+  const meta = deliveryMeta(d.status as never);
+  const exhausted = d.status === "failed";
   return (
     <div className="rounded-md border border-line bg-surface p-3.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="text-sm font-semibold text-ink">{d.destinationName}</span>
         <StatusChip tone={meta.tone} label={meta.label} pulse={meta.pulse} />
         <span className="ml-auto text-2xs text-ink-3 tnum">
-          {d.status === "failed"
+          {exhausted
             ? `${d.attemptCount} of ${d.maxAttempts} — limit reached`
             : `attempt ${d.attemptCount} of ${d.maxAttempts}`}
         </span>
@@ -241,7 +250,6 @@ function DeliveryBlock({ d }: { d: Delivery }) {
         <CopyButton value={d.id} title="Copy delivery id" />
       </p>
 
-      {/* Retry countdown lives in a fixed, easy-to-locate spot. */}
       {d.status === "awaiting_retry" && d.nextAttemptAt && (
         <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 rounded-sm bg-warn-soft px-2.5 py-1.5 text-xs text-ink-2">
           Next attempt in{" "}
@@ -258,9 +266,9 @@ function DeliveryBlock({ d }: { d: Delivery }) {
         </p>
       )}
 
-      {d.attempts.length > 0 && (
+      {d.attempts?.length > 0 && (
         <div className="mt-3">
-          <AttemptTable d={d} />
+          <AttemptTable attempts={d.attempts} exhausted={exhausted} />
         </div>
       )}
 
@@ -269,7 +277,7 @@ function DeliveryBlock({ d }: { d: Delivery }) {
           {d.status === "delivered" &&
             (d.attemptCount === 1
               ? "Delivered on first attempt"
-              : `Delivered on attempt ${d.attemptCount}`)}
+              : `Delivered on attempt ${d.attemptCount} (cycle ${d.cycle})`)}
           {d.status === "failed" && (
             <span className="text-danger">
               Terminal — will not retry until replayed
@@ -283,8 +291,7 @@ function DeliveryBlock({ d }: { d: Delivery }) {
           <Button
             size="sm"
             variant="primary"
-            disabled
-            title="Replays this delivery — wired to the live pipeline in Milestone 4"
+            onClick={() => onReplay(d.id, d.destinationName)}
           >
             Replay delivery
           </Button>
@@ -294,7 +301,7 @@ function DeliveryBlock({ d }: { d: Delivery }) {
   );
 }
 
-function ArrivalBlock({ ev }: { ev: WebhookEvent }) {
+function ArrivalBlock({ ev }: { ev: EventDetail }) {
   const rows: Array<{ k: string; v: React.ReactNode }> = [
     {
       k: "event id",
@@ -330,7 +337,7 @@ function ArrivalBlock({ ev }: { ev: WebhookEvent }) {
   );
 }
 
-function PayloadBlock({ ev }: { ev: WebhookEvent }) {
+function PayloadBlock({ ev }: { ev: EventDetail }) {
   const [expanded, setExpanded] = useState(false);
   const text = useMemo(() => JSON.stringify(ev.payload, null, 2), [ev.payload]);
   const LIMIT = 20000;
@@ -364,84 +371,42 @@ function PayloadBlock({ ev }: { ev: WebhookEvent }) {
   );
 }
 
-function EventDetail({
-  ev,
-  destinations,
-  onBack,
-}: {
-  ev: WebhookEvent;
-  destinations: ReturnType<typeof useFixtures>["destinations"];
-  onBack?: () => void;
-}) {
-  // Destinations whose event filter excludes this event type get no
-  // delivery at all — say so explicitly rather than leaving it ambiguous.
-  const filteredOut = destinations.filter(
-    (d) =>
-      d.eventFilter !== null &&
-      !matchesEventFilter(d.eventFilter, ev.type) &&
-      !ev.deliveries.some((x) => x.destinationId === d.id),
-  );
-
-  return (
-    <div className="min-w-0 space-y-6">
-      {onBack && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink lg:hidden"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to events
-        </button>
-      )}
-
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="font-mono text-base font-semibold tracking-tight text-ink break-all">
-            {ev.type}
-          </h2>
-          <CopyButton value={ev.id} label={ev.id} title="Copy event id" />
-        </div>
-        <ArrivalBlock ev={ev} />
-      </div>
-
-      <section className="space-y-2.5">
-        <h3 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
-          Deliveries
-        </h3>
-        {filteredOut.length > 0 && (
-          <p className="text-xs text-ink-3">
-            {filteredOut.length === 1 ? "1 destination is" : `${filteredOut.length} destinations are`}{" "}
-            filtered out for this event type:{" "}
-            <span className="font-mono">
-              {filteredOut.map((d) => d.name).join(", ")}
-            </span>
-            .
-          </p>
-        )}
-        {ev.deliveries.map((d) => (
-          <DeliveryBlock key={d.id} d={d} />
-        ))}
-      </section>
-
-      <PayloadBlock ev={ev} />
-    </div>
-  );
-}
-
 export function EventsPage() {
-  const { events, destinations, scenario } = useFixtures();
-  const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileDetailId, setMobileDetailId] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
 
   const statusFilter = (searchParams.get("status") as StatusFilter) ?? "all";
   const destFilter = searchParams.get("destination") ?? "all";
+  const { data: destinations } = useDestinations();
 
-  // "/" focuses search — a small, Raycast-grade affordance.
+  const events = useEvents({
+    q: query || undefined,
+    destinationId: destFilter !== "all" ? destFilter : undefined,
+    status: statusFilter,
+  });
+  const list = events.data ?? [];
+  const selectedListId = isDesktop ? selectedId : mobileDetailId;
+  const detail = useEventDetail(selectedListId);
+
+  // Replay confirmation.
+  const [replayTarget, setReplayTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [replayBusy, setReplayBusy] = useState(false);
+  const [replayResult, setReplayResult] = useState<
+    { ok: boolean; text: string } | null
+  >(null);
+
+  useEffect(() => {
+    if (replayTarget === null) setReplayResult(null);
+  }, [replayTarget]);
+
+  // "/" focuses search.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -460,59 +425,50 @@ export function EventsPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return events.filter((ev) => {
-      if (q) {
-        const hay = `${ev.type} ${ev.source} ${ev.id} ${ev.endpoint}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (destFilter !== "all" && !ev.deliveries.some((d) => d.destinationId === destFilter)) {
-        return false;
-      }
-      return rollupMatches(eventRollup(ev.deliveries), statusFilter);
-    });
-  }, [events, query, statusFilter, destFilter]);
-
-  const selected =
-    events.find((e) => e.id === (isDesktop ? selectedId : mobileDetailId)) ?? null;
-
-  if (!isDesktop && mobileDetailId && selected) {
-    return (
-      <div className="space-y-6">
-        <EventDetail
-          ev={selected}
-          destinations={destinations}
-          onBack={() => setMobileDetailId(null)}
-        />
-      </div>
-    );
-  }
-
   const onSelect = (id: string) => {
+    setReplayResult(null);
     if (isDesktop) setSelectedId(id);
     else setMobileDetailId(id);
   };
 
+  const doReplay = async (id: string) => {
+    setReplayBusy(true);
+    setReplayResult(null);
+    try {
+      const n = await replayDelivery(id);
+      setReplayResult({ ok: true, text: `${n} delivery queued for retry.` });
+      setReplayTarget(null);
+      await Promise.all([events.refresh(), detail.refresh()]);
+    } catch (err) {
+      setReplayResult({ ok: false, text: apiErrorMessage(err) });
+    } finally {
+      setReplayBusy(false);
+    }
+  };
+
   const activeDestName =
     destFilter !== "all"
-      ? destinations.find((d) => d.id === destFilter)?.name
+      ? destinations?.find((d) => d.id === destFilter)?.name
       : null;
 
-  if (scenario === "loading") {
+  const ev = detail.data;
+
+  if (!isDesktop && mobileDetailId && ev) {
     return (
-      <div className="space-y-5">
-        <PageHeader title="Events" subtitle="Loading events…" />
-        <Skeleton className="h-8 w-full max-w-md" />
-        <EventListSkeleton />
-      </div>
-    );
-  }
-  if (scenario === "error") {
-    return (
-      <div className="space-y-5">
-        <PageHeader title="Events" subtitle="Event explorer" />
-        <ErrorState resource="events" />
+      <div className="space-y-6">
+        <EventDetailPane
+          ev={ev}
+          onReplay={(id, name) => setReplayTarget({ id, name })}
+          onBack={() => setMobileDetailId(null)}
+          stale={detail.stale}
+        />
+        <ReplayDialog
+          target={replayTarget}
+          busy={replayBusy}
+          onClose={() => setReplayTarget(null)}
+          onConfirm={() => void doReplay(replayTarget!.id)}
+          result={replayResult}
+        />
       </div>
     );
   }
@@ -572,7 +528,7 @@ export function EventsPage() {
             className="flex-1 sm:w-44"
           >
             <option value="all">All destinations</option>
-            {destinations.map((d) => (
+            {(destinations ?? []).map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
@@ -584,17 +540,23 @@ export function EventsPage() {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         <div className="min-w-0">
           <p className="mb-1.5 px-0.5 text-xs text-ink-3 tnum">
-            {filtered.length === events.length
-              ? `${events.length} events`
-              : `${filtered.length} of ${events.length} events`}
+            {list.length} event{list.length === 1 ? "" : "s"}
           </p>
-          {filtered.length === 0 ? (
+          {events.loading && !events.data ? (
+            <EventListSkeleton />
+          ) : events.error && !events.data ? (
+            <ErrorState resource="events" />
+          ) : list.length === 0 ? (
             <EmptyState
               icon={<SlidersHorizontal />}
               headline="No events match the current filters"
-              detail="Adjust the search or clear the state and destination filters."
+              detail={
+                query || statusFilter !== "all" || destFilter !== "all"
+                  ? "Adjust the search or clear the state and destination filters."
+                  : "Nothing has been accepted yet. Sample events can be sent from the playground."
+              }
               action={
-                (query || statusFilter !== "all" || destFilter !== "all") ? (
+                query || statusFilter !== "all" || destFilter !== "all" ? (
                   <Button
                     size="sm"
                     variant="secondary"
@@ -605,21 +567,21 @@ export function EventsPage() {
                   >
                     Clear filters
                   </Button>
-                ) : events.length === 0 ? (
+                ) : (
                   <Link to="/playground" className={buttonClass("primary", "sm")}>
                     Send sample events
                   </Link>
-                ) : undefined
+                )
               }
             />
           ) : (
             <div className="overflow-hidden rounded-md border border-line bg-surface">
-              {filtered.map((ev) => (
+              {list.map((e) => (
                 <EventRow
-                  key={ev.id}
-                  ev={ev}
-                  selected={selected?.id === ev.id}
-                  onSelect={() => onSelect(ev.id)}
+                  key={e.id}
+                  ev={e}
+                  selected={selectedListId === e.id}
+                  onSelect={() => onSelect(e.id)}
                 />
               ))}
             </div>
@@ -628,8 +590,12 @@ export function EventsPage() {
 
         {isDesktop && (
           <div className="min-w-0 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
-            {selected ? (
-              <EventDetail ev={selected} destinations={destinations} />
+            {ev ? (
+              <EventDetailPane
+                ev={ev}
+                onReplay={(id, name) => setReplayTarget({ id, name })}
+                stale={detail.stale}
+              />
             ) : (
               <EmptyState
                 headline="Select an event"
@@ -640,6 +606,123 @@ export function EventsPage() {
           </div>
         )}
       </div>
+
+      <ReplayDialog
+        target={replayTarget}
+        busy={replayBusy}
+        onClose={() => setReplayTarget(null)}
+        onConfirm={() => void doReplay(replayTarget!.id)}
+        result={replayResult}
+      />
     </div>
+  );
+}
+
+function EventDetailPane({
+  ev,
+  onReplay,
+  onBack,
+  stale,
+}: {
+  ev: EventDetail;
+  onReplay: (id: string, name: string) => void;
+  onBack?: () => void;
+  stale: boolean;
+}) {
+  return (
+    <div className="min-w-0 space-y-6">
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink lg:hidden"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to events
+        </button>
+      )}
+
+      {stale && (
+        <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
+          Showing the last known state for this event.
+        </p>
+      )}
+
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="font-mono text-base font-semibold tracking-tight text-ink break-all">
+            {ev.type}
+          </h2>
+          <CopyButton value={ev.id} label={ev.id} title="Copy event id" />
+        </div>
+        <ArrivalBlock ev={ev} />
+      </div>
+
+      <section className="space-y-2.5">
+        <h3 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
+          Deliveries
+        </h3>
+        {ev.deliveries.map((d) => (
+          <DeliveryBlock key={d.id} d={d} onReplay={onReplay} />
+        ))}
+      </section>
+
+      <PayloadBlock ev={ev} />
+    </div>
+  );
+}
+
+function ReplayDialog({
+  target,
+  busy,
+  onClose,
+  onConfirm,
+  result,
+}: {
+  target: { id: string; name: string } | null;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  result: { ok: boolean; text: string } | null;
+}) {
+  return (
+    <>
+      <Dialog
+        open={target !== null}
+        onOpenChange={(open) => {
+          if (!open) onClose();
+        }}
+        title="Replay this delivery?"
+        description={`The delivery to ${target?.name ?? ""} will be sent again as a new retry cycle. Deliveries may arrive more than once — destinations should deduplicate by delivery id.`}
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={onConfirm}
+              disabled={busy}
+            >
+              {busy ? "Replaying…" : "Replay delivery"}
+            </Button>
+          </>
+        }
+      />
+      {result && (
+        <p
+          role="status"
+          className={cn(
+            "rounded-sm border-l-2 px-3 py-2 text-xs",
+            result.ok
+              ? "border-ok bg-ok-soft text-ink-2"
+              : "border-danger bg-danger-soft text-ink-2",
+          )}
+        >
+          {result.text}
+        </p>
+      )}
+    </>
   );
 }

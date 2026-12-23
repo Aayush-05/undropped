@@ -55,7 +55,8 @@ interface IncidentApi {
 
 async function incidents(): Promise<IncidentApi[]> {
   const res = await app.inject({ method: "GET", url: "/api/incidents" });
-  return res.json() as IncidentApi[];
+  const body = res.json() as { active: IncidentApi[]; resolved: IncidentApi[] };
+  return [...body.active, ...body.resolved];
 }
 
 async function overview(): Promise<{
@@ -99,7 +100,6 @@ describe("incident episodes", () => {
     await db`
       INSERT INTO destinations (id, name, url) VALUES (gen_random_uuid(), 'healthy', ${healthy.url})`;
     void destRow;
-
     const token = await seedEndpoint(db);
     const eventIds: string[] = [];
     for (let i = 0; i < 2; i++) {
@@ -377,16 +377,42 @@ describe("playground", () => {
     expect(simDeliveriesForReal[0].n).toBe(0);
   });
 
-  it("waits out the incident quiet period before resolving", async () => {
+  it("holds needs_intervention until failed deliveries are replayed, then resolves", async () => {
     await ensurePlayground(db, listen.cfg);
     const eng = engine();
     await listen.app.inject({ method: "POST", url: "/api/playground/send", payload: { count: 1 } });
-    // sim-ok delivers; sim-fail opens an episode; sim-slow times out and
-    // eventually exhausts. Resolution needs the engine sweeping (the
-    // quiet close runs inside sweep) and real time passing.
-    await drive([eng], async () => (await incidents()).length >= 1);
-    const inc = (await incidents())[0];
-    expect(inc.status).toMatch(/recovering|needs_intervention/);
+    // sim-fail exhausts its retry budget (the fast test schedule makes
+    // this seconds, not minutes). sim-slow is still mid-retry.
+    await drive([eng], async () => {
+      const rows = await db<{ n: number }[]>`
+        SELECT COUNT(*)::int AS n FROM deliveries d
+        JOIN destinations dest ON dest.id = d.destination_id
+        WHERE dest.name = 'sim-fail' AND d.status = 'failed'`;
+      return rows[0].n >= 1;
+    }, { timeoutMs: 30_000 });
+
+    // Terminal failures keep the episode open even after the quiet period.
+    const inc = (await incidents()).find(
+      (i) => i.destinationName === "sim-fail",
+    )!;
+    expect(inc.status).toBe("needs_intervention");
+
+    // Complete the intervention: recover both simulators and replay.
+    await listen.app.inject({
+      method: "POST",
+      url: "/api/simulators/sim-fail/mode",
+      payload: { recovered: true },
+    });
+    await listen.app.inject({
+      method: "POST",
+      url: "/api/simulators/sim-slow/mode",
+      payload: { mode: "ok" },
+    });
+    const replayRes = await listen.app.inject({
+      method: "POST",
+      url: `/api/incidents/${inc.id}/replay`,
+    });
+    expect((replayRes.json() as { replayed: number }).replayed).toBeGreaterThanOrEqual(1);
 
     await drive([eng], async () => {
       const rows = await db<{ n: number }[]>`
@@ -394,5 +420,9 @@ describe("playground", () => {
       return rows[0].n > 0;
     }, { timeoutMs: 30_000 });
     await eng.drain();
-  }, 60_000);
+
+    const resolved = (await incidents()).find((i) => i.id === inc.id);
+    expect(resolved?.status).toBe("resolved");
+    expect(resolved?.counts.delivered).toBeGreaterThanOrEqual(1);
+  }, 90_000);
 });

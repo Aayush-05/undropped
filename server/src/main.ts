@@ -17,7 +17,7 @@ const app = await buildApp(db, cfg);
 // Idempotent demo seeding: playground endpoint + simulator destinations.
 await ensurePlayground(db, cfg);
 
-await app.listen({ port: cfg.port, host: "0.0.0.0" });
+await app.listen({ port: cfg.port, host: "::" });
 console.log(`undropped server listening on :${cfg.port}`);
 
 const shutdown = async () => {

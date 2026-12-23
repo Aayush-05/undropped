@@ -7,10 +7,9 @@ import { OutcomeBar } from "../components/ui/OutcomeBar";
 import { Button, buttonClass } from "../components/ui/Button";
 import { ErrorState } from "../components/ui/ErrorState";
 import { SectionSkeleton, Skeleton } from "../components/ui/Skeleton";
-import { useFixtures } from "../fixtures/store";
-import { stateTotals } from "../fixtures/derive";
-import type { Incident } from "../fixtures/types";
-import { incidentMeta, healthMeta, sortIncidents } from "../lib/status";
+import { useOverview } from "../api/data.js";
+import type { Incident } from "../fixtures/types.js";
+import { incidentMeta, healthMeta } from "../lib/status";
 import { absoluteTime, timeAgo } from "../lib/time";
 import { cn } from "../lib/cn";
 
@@ -23,15 +22,16 @@ function SectionLabel({ children }: { children: string }) {
 }
 
 /** The dominant focal point: does anything need intervention, right now? */
-function StatusHeadline() {
-  const { incidents, events } = useFixtures();
-  const needsAttention = incidents.filter(
-    (i) => i.status === "needs_intervention",
-  );
-  const recovering = incidents.filter((i) => i.status === "recovering");
-  const latest = events[0];
-
-  if (events.length === 0) {
+function StatusHeadline({
+  incidents,
+  latestEventAt,
+  empty,
+}: {
+  incidents: Incident[];
+  latestEventAt?: string;
+  empty: boolean;
+}) {
+  if (empty) {
     return (
       <div className="flex items-center gap-3">
         <StatusDot tone="neutral" className="h-2.5 w-2.5" />
@@ -41,6 +41,9 @@ function StatusHeadline() {
       </div>
     );
   }
+
+  const needsAttention = incidents.filter((i) => i.status === "needs_intervention");
+  const recovering = incidents.filter((i) => i.status === "recovering");
 
   if (needsAttention.length > 0) {
     const failed = needsAttention.reduce((n, i) => n + i.counts.failed, 0);
@@ -77,7 +80,7 @@ function StatusHeadline() {
         <p className="text-sm text-ink-2">
           Automatic retries are succeeding —{" "}
           <span className="font-medium text-ink">no action needed right now.</span>{" "}
-          {latest && `Last event received ${timeAgo(latest.receivedAt)} ago.`}
+          {latestEventAt && `Last event received ${timeAgo(latestEventAt)} ago.`}
         </p>
       </div>
     );
@@ -91,9 +94,9 @@ function StatusHeadline() {
           All destinations healthy
         </h2>
       </div>
-      {latest && (
+      {latestEventAt && (
         <p className="text-sm text-ink-2">
-          Last event received {timeAgo(latest.receivedAt)} ago. Every accepted
+          Last event received {timeAgo(latestEventAt)} ago. Every accepted
           event is stored before delivery begins.
         </p>
       )}
@@ -170,14 +173,9 @@ function IncidentCard({ inc }: { inc: Incident }) {
 
       <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
         {c.failed > 0 ? (
-          <Button
-            size="sm"
-            variant="primary"
-            disabled
-            title="Scoped to this episode — wired to the live pipeline in Milestone 4"
-          >
+          <Link to="/incidents" className={buttonClass("primary", "sm")}>
             Replay {c.failed} failed
-          </Button>
+          </Link>
         ) : (
           <span className="text-xs font-medium text-ok">
             Automatic recovery is handling the backlog
@@ -194,8 +192,11 @@ function IncidentCard({ inc }: { inc: Incident }) {
   );
 }
 
-function DestinationRows() {
-  const { destinations } = useFixtures();
+function DestinationRows({
+  destinations,
+}: {
+  destinations: import("../fixtures/types.js").Destination[];
+}) {
   return (
     <div className="rounded-md border border-line bg-surface">
       {destinations.map((d) => {
@@ -224,7 +225,7 @@ function DestinationRows() {
             </span>
             <span
               className="min-w-0 flex-1 truncate text-xs text-ink-3 sm:text-right"
-              title={d.lastFailure ? `${d.lastFailure.reason} at ${absoluteTime(d.lastFailure.at)}` : undefined}
+              title={d.lastFailure?.reason}
             >
               {d.lastFailure
                 ? failingNow
@@ -241,49 +242,12 @@ function DestinationRows() {
   );
 }
 
-function StateStrip() {
-  const { events } = useFixtures();
-  const t = stateTotals(events);
-  return (
-    <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-md border border-line bg-surface px-4 py-2.5 text-xs text-ink-3">
-      <span className="tnum">
-        <span className="font-medium text-ink-2">{t.events}</span> events ·{" "}
-        <span className="font-medium text-ink-2">{t.deliveries}</span> deliveries
-      </span>
-      <span className="tnum">
-        <span className="font-medium text-ink-2">{t.delivered}</span> delivered
-      </span>
-      {t.inFlight > 0 && (
-        <span className="tnum">{t.inFlight} in flight</span>
-      )}
-      <span className="tnum">
-        {t.awaiting > 0 ? (
-          <span className="font-medium text-warn">{t.awaiting}</span>
-        ) : (
-          <span className="font-medium text-ink-2">{t.awaiting}</span>
-        )}{" "}
-        awaiting retry
-      </span>
-      <span className="tnum">
-        {t.failed > 0 ? (
-          <span className="font-medium text-danger">{t.failed}</span>
-        ) : (
-          <span className="font-medium text-ink-2">{t.failed}</span>
-        )}{" "}
-        need replay
-      </span>
-      <span className="ml-auto">last 24h</span>
-    </p>
-  );
-}
-
 export function OverviewPage() {
-  const { incidents, events, scenario } = useFixtures();
-  const active = sortIncidents(incidents.filter((i) => i.status !== "resolved"));
+  const { data, loading, error, stale, refresh } = useOverview();
 
-  if (scenario === "loading") {
+  if (loading && !data) {
     return (
-      <div className="space-y-7">
+      <div className="space-y-8">
         <PageHeader title="Overview" subtitle="Loading pipeline status…" />
         <Skeleton className="h-6 w-64" />
         <SectionSkeleton />
@@ -291,29 +255,52 @@ export function OverviewPage() {
       </div>
     );
   }
-  if (scenario === "error") {
+  if (error && !data) {
     return (
-      <div className="space-y-7">
+      <div className="space-y-8">
         <PageHeader title="Overview" subtitle="Pipeline status" />
         <ErrorState resource="pipeline status" />
       </div>
     );
   }
+  if (!data) return null;
+
+  const active = data.incidents;
+  const empty = data.totals.events === 0;
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Overview"
         subtitle={
-          events.length === 0
+          empty
             ? "Point a provider at an ingestion endpoint to begin."
             : active.length > 0
               ? "Recovery status across destinations."
               : "All deliveries are flowing."
         }
+        actions={
+          stale ? (
+            <Button size="sm" variant="secondary" onClick={() => void refresh()}>
+              Last known state — retry
+            </Button>
+          ) : undefined
+        }
       />
 
-      <StatusHeadline />
+      {stale && (
+        <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
+          Can’t reach the server right now — showing the last known state.
+          Accepted events remain stored and delivery attempts continue in the
+          worker.
+        </p>
+      )}
+
+      <StatusHeadline
+        incidents={active}
+        latestEventAt={data.latestEventAt}
+        empty={empty}
+      />
 
       {active.length > 0 ? (
         <section aria-label="Active incidents">
@@ -324,7 +311,7 @@ export function OverviewPage() {
             ))}
           </div>
         </section>
-      ) : events.length === 0 ? (
+      ) : empty ? (
         <EmptyState
           icon={<Inbox />}
           headline="No events yet"
@@ -346,13 +333,38 @@ export function OverviewPage() {
 
       <section aria-label="Destinations">
         <SectionLabel>Destinations</SectionLabel>
-        <DestinationRows />
+        <DestinationRows destinations={data.destinations} />
       </section>
 
-      {events.length > 0 && (
+      {!empty && (
         <section aria-label="Delivery states">
           <SectionLabel>Delivery states</SectionLabel>
-          <StateStrip />
+          <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-md border border-line bg-surface px-4 py-2.5 text-xs text-ink-3">
+            <span className="tnum">
+              <span className="font-medium text-ink-2">{data.totals.events}</span> events ·{" "}
+              <span className="font-medium text-ink-2">{data.totals.deliveries}</span>{" "}
+              deliveries
+            </span>
+            <span className="tnum">
+              <span className="font-medium text-ink-2">{data.totals.delivered}</span>{" "}
+              delivered
+            </span>
+            {data.totals.inFlight > 0 && (
+              <span className="tnum">{data.totals.inFlight} in flight</span>
+            )}
+            <span className="tnum">
+              <span className={data.totals.awaiting > 0 ? "font-medium text-warn" : "font-medium text-ink-2"}>
+                {data.totals.awaiting}
+              </span>{" "}
+              awaiting retry
+            </span>
+            <span className="tnum">
+              <span className={data.totals.failed > 0 ? "font-medium text-danger" : "font-medium text-ink-2"}>
+                {data.totals.failed}
+              </span>{" "}
+              need replay
+            </span>
+          </p>
         </section>
       )}
     </div>

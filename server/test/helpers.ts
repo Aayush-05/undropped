@@ -62,17 +62,18 @@ export async function buildTestApp(db: Db, overrides: Partial<Config> = {}) {
 }
 
 /** A genuinely listening app — needed when the engine must POST back to
- *  the server's own simulator routes through real HTTP. */
+ *  the server's own simulator routes through real HTTP. Binds dual-stack
+ *  so `localhost` works through the custom validated lookup path. */
 export async function buildListeningApp(db: Db, overrides: Partial<Config> = {}) {
   const { app, cfg } = await buildTestApp(db, overrides);
   const port = await new Promise<number>((resolve) => {
-    app.server.listen(0, "127.0.0.1", () => {
+    app.server.listen(0, "::", () => {
       resolve((app.server.address() as { port: number }).port);
     });
   });
   return {
     app,
-    cfg: { ...cfg, publicBaseUrl: `http://127.0.0.1:${port}` },
+    cfg: { ...cfg, publicBaseUrl: `http://localhost:${port}` },
     port,
     async close() {
       await app.close();

@@ -139,6 +139,26 @@ rules-of-hooks violation in the mobile nav. All fixed at the root,
 pinned by tests: 49/49 green (40 server integration/policy/ssrf + 9 web
 fixture regression).
 
+**Prompt 016 (AI-initiated, live integration verification).** Drove the
+complete product lifecycle on the running stack — 100-event burst →
+isolation (sim-ok delivered while sim-fail/sim-slow degraded) →
+exhaustion → two needs_intervention episodes → recovery via backend
+simulator state → scoped episode replay (100 + 100) → full drain →
+quiet-period resolution with preserved history. Live verification found
+three real integration defects, each fixed at the root with regression
+coverage: (1) resolved-episode counts froze before post-replay
+recovery; (2) `/api/incidents` returned an array where the page expected
+{active, resolved} (and destination health lost sensitive-header
+masking in the move — restored, test asserts it); (3) episodes
+auto-resolved while failed deliveries awaited replay (D19) — the
+intervention signal must persist until replayed deliveries succeed.
+Also verified: mid-session network loss keeps last-known data with a
+stale banner (fetch broken in-page), cold failure shows the designed
+error state, and `localhost`→IPv6 resolution exposed the `all:true`
+lookup callback form (D20). Final: lint clean, typecheck clean, 62/62
+tests (9 web + 53 server), 17 real-data screenshots in
+`docs/screenshots/m4/`.
+
 ## 2026-12-23 — Milestone 2 final refinement and validation
 
 **Prompt 011 (human, final review brief).** Master prompt remains

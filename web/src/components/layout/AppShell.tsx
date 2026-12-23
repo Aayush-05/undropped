@@ -10,6 +10,7 @@ import { Mark, Wordmark } from "../../brand/Logo";
 import { cn } from "../../lib/cn";
 import { useFixtures } from "../../fixtures/store";
 import type { Scenario } from "../../fixtures/types";
+import { FIXTURES_ENABLED } from "../../api/data.js";
 
 const NAV = [
   { to: "/", label: "Overview", icon: Activity },
@@ -60,7 +61,7 @@ function NavItem({
           />
           <span
             className={cn(
-              "max-w-full truncate text-[10px] leading-none",
+              "max-w-full truncate text-[10px] leading-none max-[359px]:text-[9px]",
               active ? "font-medium text-ink" : "text-ink-3",
             )}
           >
@@ -97,7 +98,7 @@ function FixturePreviewBlock() {
   return (
     <div className="mt-auto mb-4 px-3">
       <p className="text-2xs font-medium uppercase tracking-widest text-ink-3">
-        Fixture preview
+        Fixture preview (dev only)
       </p>
       <div className="mt-2 grid grid-cols-3 gap-1 rounded-sm border border-line bg-subtle p-1">
         {options.map((o) => (
@@ -118,8 +119,8 @@ function FixturePreviewBlock() {
         ))}
       </div>
       <p className="mt-2 text-2xs leading-relaxed text-ink-3">
-        Sample data for design review. The live pipeline connects in
-        Milestone 4.
+        Sample data for design preview only — never presented as real
+        operational data.
       </p>
     </div>
   );
@@ -132,9 +133,11 @@ function MobileTopBar() {
         <Mark className="h-4.5 w-4.5" />
         <Wordmark />
       </span>
-      <span className="rounded-full border border-line-strong px-2 py-0.5 text-2xs font-medium text-ink-3">
-        fixture data
-      </span>
+      {FIXTURES_ENABLED && (
+        <span className="rounded-full border border-line-strong px-2 py-0.5 text-2xs font-medium text-ink-3">
+          fixture data (dev)
+        </span>
+      )}
     </header>
   );
 }
@@ -150,12 +153,12 @@ export function AppShell() {
         <nav className="mt-7 flex flex-col gap-0.5" aria-label="Primary">
           <NavList variant="sidebar" />
         </nav>
-        <FixturePreviewBlock />
+        {FIXTURES_ENABLED && <FixturePreviewBlock />}
       </aside>
 
       <div className="lg:pl-56">
         <MobileTopBar />
-        <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-6 sm:px-6 lg:pb-10 lg:pt-8">
+        <main className="mx-auto w-full max-w-7xl px-4 pb-28 pt-6 sm:px-6 lg:pb-10 lg:pt-8">
           <Outlet />
         </main>
       </div>

@@ -88,24 +88,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
     }
   });
 
-  app.get("/api/destinations", async () => {
-    const rows = await db<DestinationRow[]>`
-      SELECT d.id, d.name, d.url, d.event_filter, d.timeout_ms, d.concurrency_limit,
-             d.paused, d.created_at, d.headers,
-             (SELECT json_build_object(
-                'delivered', COUNT(*) FILTER (WHERE status = 'delivered'),
-                'in_flight', COUNT(*) FILTER (WHERE status = 'in_flight'),
-                'awaiting_retry', COUNT(*) FILTER (WHERE status = 'awaiting_retry'),
-                'failed', COUNT(*) FILTER (WHERE status = 'failed'),
-                'pending', COUNT(*) FILTER (WHERE status = 'pending'))::jsonb
-              FROM deliveries WHERE destination_id = d.id) AS counts
-      FROM destinations d
-      ORDER BY d.created_at`;
-    return rows.map((r) => ({
-      ...r,
-      headers: maskHeaders(parseJsonbHeaders(r.headers)),
-    }));
-  });
+  // Event listing/detail and the destinations list live in uiApi.ts.
 
   app.post("/api/destinations", async (req, reply) => {
     const parsed = CreateDestination.safeParse(req.body);

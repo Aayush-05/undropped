@@ -23,11 +23,14 @@ decision, not an investigation.
 ## Status
 
 - Milestone 1 (discovery) ✅ — `docs/RESEARCH.md`, hosting verified.
-- Milestone 2 (design) ✅ — design system + five screens; fixture UI in
-  `web/`, screenshots in `docs/screenshots/`.
+- Milestone 2 (design) ✅ — design system + five screens; `docs/DESIGN.md`.
 - Milestone 3 (core engineering) ✅ — durable ingestion, delivery engine
-  with claim/lease/reclaim, retry policy, SSRF guards, 40 tests against
-  real PostgreSQL. The dashboard is still fixture-backed until M4.
+  with claim/lease/reclaim, retry policy, SSRF guards; tests against real
+  PostgreSQL.
+- Milestone 4 (integration) ✅ — all five screens live against the real
+  engine; incident episodes; playground wired to the real pipeline;
+  scoped replay with confirmation; live polling with stale-state
+  handling. Fixture preview is dev-only (`VITE_ENABLE_FIXTURES=1`).
 
 ## Repository layout
 
@@ -58,10 +61,13 @@ createdb undropped_test
 # Schema — deploy order is always SQL → server/worker → app
 npm run migrate --workspace server
 
-# Server + worker (two processes by design)
+# Server + worker (two processes by design — use two terminals)
 npm run build --workspace server
-npm run dev --workspace server          # http://localhost:8787
-npm run dev:worker --workspace server   # delivery engine loop
+npm run dev --workspace server          # terminal 1: http://localhost:8787
+npm run dev:worker --workspace server   # terminal 2: delivery engine loop
+
+# Web app (terminal 3) — proxies /api to :8787
+npm run dev --workspace web
 ```
 
 Environment variables: see `server/.env.example`. Everything is tunable

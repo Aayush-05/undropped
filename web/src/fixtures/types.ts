@@ -35,10 +35,13 @@ export interface Delivery {
   destinationName: string;
   status: DeliveryStatus;
   attemptCount: number;
+  /** Replay cycle: 1 = original, 2+ = after manual replay. */
+  cycle?: number;
   maxAttempts: number;
   nextAttemptAt?: string;
   lastStatusCode?: number | null;
   lastError?: string;
+  deliveredAt?: string;
   attempts: Attempt[];
 }
 
