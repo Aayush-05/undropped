@@ -35,6 +35,9 @@ decision, not an investigation.
   concurrent-replay and ingest-atomicity regressions, redirect
   rejection, accessibility/responsive audit at 320–1920px, deployment
   readiness analysis (`docs/DEPLOYMENT.md`).
+- Milestone 6 (deployment and submission) — production security gate,
+  QStash sweep driver, Vercel + Neon deployment. See the live URL and
+  demo access instructions below.
 
 ## Repository layout
 

@@ -8,7 +8,7 @@
       "maxDuration": 90
     }
   },
-  "regions": ["bom1"],
+  "regions": ["sin1"],
   "rewrites": [
     { "source": "/ingest/:path*", "destination": "/api/ingest/:path*" },
     { "source": "/simulators/:name", "destination": "/api/simulators/:name" },
