@@ -2,13 +2,15 @@
 
 **Every event accounted for.**
 
-Webhook reliability and recovery infrastructure for engineering teams.
-External providers POST events to unique ingestion endpoints; undropped
-persists every accepted event in the same transaction that creates its
-per-destination delivery jobs, then delivers asynchronously with bounded
-exponential backoff, per-destination concurrency limits and full attempt
-history. Failures group into destination incidents (M4) so recovery is a
-decision, not an investigation.
+**Live demo:** https://undropped.vercel.app — access code: `[private]`
+
+Webhook reliability and recovery infrastructure for engineering teams. External
+providers (Stripe, Shopify, GitHub, anything) POST events to unique ingestion
+endpoints. undropped persists every accepted event in the same transaction that
+creates its per-destination delivery jobs, then delivers asynchronously with
+bounded exponential backoff, per-destination concurrency limits and full
+attempt history. Failures group into destination-scoped incidents so recovery
+is a decision, not an investigation.
 
 > **Delivery semantics: at-least-once.** Not exactly-once. If a
 > destination processes a request but the worker dies before recording
@@ -35,9 +37,10 @@ decision, not an investigation.
   concurrent-replay and ingest-atomicity regressions, redirect
   rejection, accessibility/responsive audit at 320–1920px, deployment
   readiness analysis (`docs/DEPLOYMENT.md`).
-- Milestone 6 (deployment and submission) — production security gate,
-  QStash sweep driver, Vercel + Neon deployment. See the live URL and
-  demo access instructions below.
+- Milestone 6 (deployment and submission) ✅ — deployed to Vercel
+  (Singapore) + Neon PostgreSQL (Singapore, pooled) + QStash EU
+  (Frankfurt). Live at https://undropped.vercel.app with server-side
+  access code authentication. Full deployed-stack lifecycle verified.
 
 ## Repository layout
 
@@ -147,20 +150,23 @@ creates the database and applies migrations automatically.
 
 - **Deployment execution model:** the demo runs the sweep via
   QStash-triggered invocations; provider unavailability pauses
-  deliveries (never acceptance), bounded by a 15-minute janitor
-  schedule. Full analysis and required M6 tests: `docs/DEPLOYMENT.md`.
+  deliveries (never acceptance — ingest still returns 202 with
+  durable storage). Full analysis and required M6 tests:
+  `docs/DEPLOYMENT.md`.
 - **Per-process rate limiting and per-process destination concurrency.**
   Multiple worker processes each enforce their own limits. The claim
   protocol still prevents double-delivery across processes; only the
   fairness caps are per-process.
-- **Admin API is unauthenticated in local dev.** The deployed demo adds
-  an access code (M6). Self-hosters should put it behind their own
-  auth until then.
+- **Admin API is unauthenticated in local dev.** The deployed demo is
+  protected by a server-side access code (`DEMO_ACCESS_CODE` env var);
+  self-hosters should put it behind their own auth.
 - **In-memory event-type routing:** destinations are filtered in the
   ingest process (a handful of rows); fine at this scale, not a
   subscription engine.
 - **SSRF guard:** validation-time + request-time DNS resolution with
   redirect refusal. The residual rebinding window is the request itself.
+  The deployed demo additionally restricts destinations to simulated
+  endpoints.
   The deployed demo additionally restricts destinations to simulated
   endpoints.
 - **Duplicate ingestion is not deduplicated** (two identical POSTs are
