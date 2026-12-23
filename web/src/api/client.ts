@@ -20,6 +20,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError(0, "Could not reach the undropped server.");
   }
+  if (res.status === 401) {
+    throw new ApiError(401, "Demo access code required.");
+  }
   const text = await res.text();
   let body: { error?: string } & Record<string, unknown> | null = null;
   try {

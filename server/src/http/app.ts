@@ -1,10 +1,14 @@
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
+import cookie from "@fastify/cookie";
 import type { Config } from "../config.js";
 import type { Db } from "../db/sql.js";
 import { ingestRoutes } from "./ingest.js";
 import { adminRoutes } from "./adminApi.js";
 import { simulatorRoutes } from "./simulators.js";
 import { uiRoutes } from "./uiApi.js";
+import { accessRoutes } from "./access.js";
+import { makeSweepPublisher, earliestDueMs, verifyQstashSignature } from "./sweepTrigger.js";
+import { DeliveryEngine } from "../engine/sweep.js";
 
 /**
  * HTTP server: ingestion + admin API. The delivery engine is deliberately
@@ -39,13 +43,18 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
       }
     },
   );
-  app.addContentTypeParser("*", (_req, _body, done) => {
-    done(
-      new Error("Content-Type must be application/json."),
-      undefined,
-    );
+
+  app.addContentTypeParser("*", { parseAs: "string" }, (req, body, done) => {
+    if (req.url.startsWith("/internal/sweep")) {
+      // The QStash callback body stays a raw string for signature
+      // verification.
+      done(null, body as string);
+      return;
+    }
+    done(new Error("Content-Type must be application/json."), undefined);
   });
 
+  app.register(cookie);
   app.setNotFoundHandler((_req, reply) => {
     reply.status(404).send({ error: "Not found." });
   });
@@ -73,6 +82,65 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
   adminRoutes(app, db, cfg);
   simulatorRoutes(app, db);
   uiRoutes(app, db, cfg);
+  accessRoutes(app, cfg.demoAccessCode);
+
+  // QStash-triggered sweep (production execution model). The route is
+  // authenticated by Upstash's Ed25519 signature — never by obscurity.
+  const publisher = makeSweepPublisher(cfg);
+  const engine = new DeliveryEngine(db, cfg);
+
+  app.post("/internal/sweep", async (req, reply) => {
+    if (cfg.sweepTrigger === "qstash") {
+      const key = cfg.qstashCurrentSigningKey;
+      if (!key) return reply.status(500).send({ error: "Sweep not configured." });
+      const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? "");
+      const verified = verifyQstashSignature(
+        req.headers["upstash-signature"] as string | undefined,
+        key,
+        cfg.qstashNextSigningKey,
+        raw,
+      );
+      if (!verified.ok) {
+        return reply.status(401).send({ error: `Refused: ${verified.reason}` });
+      }
+    }
+
+    // Run available work within the function's time budget. Anything
+    // left stays in Postgres; the next wake-up or the janitor claims it.
+    const started = Date.now();
+    let total = 0;
+    for (;;) {
+      const stats = await engine.sweepOnce();
+      total += stats.claimed;
+      if (stats.claimed === 0 || Date.now() - started > 50_000) break;
+      if (!engine.hasCapacity()) break;
+    }
+    await engine.drain();
+
+    // Precise follow-up at the earliest due time, when within horizon.
+    const due = await earliestDueMs(db);
+    if (due !== null && publisher) {
+      await publisher.scheduleNext(due);
+    }
+    return { ok: true, claimed: total };
+  });
+
+  // Ingest and playground sends publish an immediate, deduplicated
+  // wake-up so accepted events are processed within seconds.
+  if (publisher) {
+    app.addHook("onResponse", async (req) => {
+      const url = req.url.split("?")[0]!;
+      const status = (req as { statusCode?: number }).statusCode ?? 0;
+      const isTrigger =
+        req.method === "POST" &&
+        status >= 200 &&
+        status < 300 &&
+        (url.startsWith("/ingest/") || url === "/api/playground/send");
+      if (isTrigger) {
+        await publisher.publishNow();
+      }
+    });
+  }
 
   return app;
 }

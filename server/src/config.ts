@@ -15,6 +15,7 @@ function num(name: string, fallback: number): number {
 
 export interface Config {
   databaseUrl: string;
+  dbPoolSize: number;
   port: number;
   /** Backoff schedule in seconds between attempts (after attempt 1, 2, …). */
   retrySchedule: number[];
@@ -46,12 +47,28 @@ export interface Config {
    * allowlist of simulated destinations.
    */
   allowPrivateDestinationHosts: boolean;
+  /**
+   * "local": the standalone worker polls (dev/tests/Railway fallback).
+   * "qstash": the deployed demo — the engine runs inside QStash-invoked
+   * functions; ingest publishes wake-ups.
+   */
+  sweepTrigger: "local" | "qstash";
+  /** Upstash QStash REST token (qstash mode only). */
+  qstashToken: string | null;
+  /** Upstash signing keys, current (+ optional next, for rotation). */
+  qstashCurrentSigningKey: string | null;
+  qstashNextSigningKey: string | null;
+  /** Public URL QStash calls back to run the sweep. */
+  sweepCallbackUrl: string | null;
+  /** Server-side demo access code; unset in local dev. */
+  demoAccessCode: string | null;
 }
 
 export function loadConfig(): Config {
   return {
     databaseUrl:
       process.env.DATABASE_URL ?? "postgres://localhost:5432/undropped_dev",
+    dbPoolSize: num("DB_POOL_SIZE", 10),
     port: num("PORT", 8787),
     retrySchedule: (process.env.RETRY_SCHEDULE ?? "2,4,8,16,32")
       .split(",")
@@ -74,6 +91,12 @@ export function loadConfig(): Config {
     ingestPerMinutePerIp: num("INGEST_PER_MINUTE_PER_IP", 120),
     allowPrivateDestinationHosts:
       process.env.ALLOW_PRIVATE_DESTINATION_HOSTS === "true",
+    sweepTrigger: process.env.SWEEP_TRIGGER === "qstash" ? "qstash" : "local",
+    qstashToken: process.env.QSTASH_TOKEN ?? null,
+    qstashCurrentSigningKey: process.env.QSTASH_CURRENT_SIGNING_KEY ?? null,
+    qstashNextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY ?? null,
+    sweepCallbackUrl: process.env.SWEEP_CALLBACK_URL ?? null,
+    demoAccessCode: process.env.DEMO_ACCESS_CODE ?? null,
   };
 }
 

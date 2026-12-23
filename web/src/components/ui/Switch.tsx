@@ -26,6 +26,7 @@ export function Switch({
       disabled={disabled}
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-100",
+        "before:absolute before:-inset-2.5 before:content-['']",
         checked
           ? "border-ok bg-ok/15"
           : "border-line-strong bg-subtle-2",

@@ -6,10 +6,10 @@ import postgres from "postgres";
  * (pgbouncer), which does not support them. Dev and tests use the same
  * settings, so behavior never differs between environments.
  */
-export function createDb(url: string) {
+export function createDb(url: string, opts: { max?: number } = {}) {
   const sql = postgres(url, {
     prepare: false,
-    max: 10,
+    max: opts.max ?? 10,
     idle_timeout: 20,
     connect_timeout: 10,
   });

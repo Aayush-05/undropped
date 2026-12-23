@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "./client.js";
+import { api, ApiError } from "./client.js";
 
 /**
  * Live data synchronization — deliberately boring, per the master prompt:
@@ -18,23 +18,31 @@ export interface LiveState<T> {
   error: string | null;
   /** Last known data, but a refresh just failed. */
   stale: boolean;
+  /** The server requires the demo access code (production gate). */
+  needsAuth: boolean;
   refresh: () => Promise<void>;
 }
 
-const IDLE: { data: null; loading: false; error: null; stale: false } = {
+interface State<T> {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+  stale: boolean;
+  needsAuth: boolean;
+}
+
+const IDLE: State<never> = {
   data: null,
   loading: false,
   error: null,
   stale: false,
+  needsAuth: false,
 };
 
 export function useLive<T>(path: string | null, intervalMs = 3000): LiveState<T> {
-  const [state, setState] = useState<{
-    data: T | null;
-    loading: boolean;
-    error: string | null;
-    stale: boolean;
-  }>(path ? { data: null, loading: true, error: null, stale: false } : IDLE);
+  const [state, setState] = useState<State<T>>(
+    path ? { data: null, loading: true, error: null, stale: false, needsAuth: false } : IDLE,
+  );
 
   const inflight = useRef(false);
   const pathRef = useRef(path);
@@ -46,14 +54,19 @@ export function useLive<T>(path: string | null, intervalMs = 3000): LiveState<T>
     inflight.current = true;
     try {
       const data = await api.get<T>(p);
-      setState({ data, loading: false, error: null, stale: false });
-    } catch {
-      setState((s) => ({
-        data: s.data,
-        loading: false,
-        error: "Could not reach the undropped server.",
-        stale: s.data !== null,
-      }));
+      setState({ data, loading: false, error: null, stale: false, needsAuth: false });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setState({ data: null, loading: false, error: null, stale: false, needsAuth: true });
+      } else {
+        setState((s) => ({
+          data: s.data,
+          loading: false,
+          error: "Could not reach the undropped server.",
+          stale: s.data !== null,
+          needsAuth: false,
+        }));
+      }
     } finally {
       inflight.current = false;
     }
@@ -64,7 +77,12 @@ export function useLive<T>(path: string | null, intervalMs = 3000): LiveState<T>
       setState(IDLE);
       return;
     }
-    setState((s) => ({ data: s.data, loading: s.data === null, error: null, stale: false }));
+    setState((s) => ({
+      ...s,
+      loading: s.data === null,
+      error: null,
+      stale: false,
+    }));
     void refresh();
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void refresh();

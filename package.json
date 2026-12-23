@@ -7,6 +7,7 @@
     "server"
   ],
   "scripts": {
+    "vercel:build": "npm run build --workspace server && npm run build --workspace web",
     "lint": "eslint web/src server/src server/test",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",

@@ -6,6 +6,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { OutcomeBar } from "../components/ui/OutcomeBar";
 import { Button, buttonClass } from "../components/ui/Button";
 import { ErrorState } from "../components/ui/ErrorState";
+import { AccessScreen } from "../components/ui/AccessScreen";
 import { SectionSkeleton, Skeleton } from "../components/ui/Skeleton";
 import { useOverview } from "../api/data.js";
 import type { Incident } from "../fixtures/types.js";
@@ -243,7 +244,7 @@ function DestinationRows({
 }
 
 export function OverviewPage() {
-  const { data, loading, error, stale, refresh } = useOverview();
+  const { data, loading, error, stale, needsAuth, refresh } = useOverview();
 
   if (loading && !data) {
     return (
@@ -254,6 +255,9 @@ export function OverviewPage() {
         <SectionSkeleton />
       </div>
     );
+  }
+  if (needsAuth) {
+    return <AccessScreen onAccess={refresh} />;
   }
   if (error && !data) {
     return (

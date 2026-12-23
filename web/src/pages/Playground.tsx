@@ -7,6 +7,7 @@ import { Switch } from "../components/ui/Switch";
 import { CopyButton } from "../components/ui/CopyButton";
 import { StatusChip } from "../components/ui/Status";
 import { ErrorState } from "../components/ui/ErrorState";
+import { AccessScreen } from "../components/ui/AccessScreen";
 import { SectionSkeleton } from "../components/ui/Skeleton";
 import {
   useSimulators,
@@ -83,12 +84,16 @@ function SimulatorCard({
 }
 
 export function PlaygroundPage() {
-  const { data, loading, error, refresh } = useSimulators();
-  const sims = data ?? [];
+  const { data, loading, error, needsAuth, refresh } = useSimulators();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<
     { ok: boolean; text: string; link?: boolean } | null
   >(null);
+
+  if (needsAuth) {
+    return <AccessScreen onAccess={refresh} />;
+  }
+  const sims = data ?? [];
 
   const send = async (count: number) => {
     setBusy(true);

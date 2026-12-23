@@ -7,6 +7,7 @@ import { CopyButton } from "../components/ui/CopyButton";
 import { Dialog } from "../components/ui/Dialog";
 import { Input, Select } from "../components/ui/Field";
 import { ErrorState } from "../components/ui/ErrorState";
+import { AccessScreen } from "../components/ui/AccessScreen";
 import { SectionSkeleton } from "../components/ui/Skeleton";
 import {
   RowMenu,
@@ -175,7 +176,7 @@ function AddDestinationDialog({
 }
 
 export function DestinationsPage() {
-  const { data, loading, error, stale, refresh } = useDestinations();
+  const { data, loading, error, stale, needsAuth, refresh } = useDestinations();
   const [addOpen, setAddOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -198,6 +199,9 @@ export function DestinationsPage() {
         <SectionSkeleton />
       </div>
     );
+  }
+  if (needsAuth) {
+    return <AccessScreen onAccess={refresh} />;
   }
   if (error && !data) {
     return (

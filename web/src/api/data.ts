@@ -92,6 +92,7 @@ export function useOverview(): LiveState<OverviewData> {
       loading: false,
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     }),
     [store],
@@ -164,6 +165,7 @@ export function useEvents(params: {
       loading: store.scenario === "loading",
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     };
   }, [store, params.q, params.destinationId, params.status]);
@@ -211,6 +213,7 @@ export function useEventDetail(id: string | null): LiveState<EventDetail | null>
       loading: false,
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     };
   }, [store, id]);
@@ -231,6 +234,7 @@ export function useIncidents(): LiveState<IncidentsData> {
       loading: false,
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     }),
     [store],
@@ -248,6 +252,7 @@ export function useDestinations(): LiveState<Destination[]> {
       loading: false,
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     }),
     [store],
@@ -269,6 +274,7 @@ export function useSimulators(): LiveState<SimulatorLive[]> {
       loading: false,
       error: null,
       stale: false,
+      needsAuth: false,
       refresh: async () => {},
     }),
     [store],

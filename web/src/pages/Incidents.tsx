@@ -8,6 +8,7 @@ import { Button, buttonClass } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
 import { OutcomeBar } from "../components/ui/OutcomeBar";
 import { ErrorState } from "../components/ui/ErrorState";
+import { AccessScreen } from "../components/ui/AccessScreen";
 import { SectionSkeleton } from "../components/ui/Skeleton";
 import { useIncidents, replayIncident, apiErrorMessage } from "../api/data.js";
 import type { Incident } from "../fixtures/types.js";
@@ -183,7 +184,7 @@ function ResolvedRow({ inc }: { inc: Incident }) {
 }
 
 export function IncidentsPage() {
-  const { data, loading, error, stale, refresh } = useIncidents();
+  const { data, loading, error, stale, needsAuth, refresh } = useIncidents();
   const [target, setTarget] = useState<Incident | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -214,6 +215,9 @@ export function IncidentsPage() {
         <SectionSkeleton />
       </div>
     );
+  }
+  if (needsAuth) {
+    return <AccessScreen onAccess={refresh} />;
   }
   if (error && !data) {
     return (

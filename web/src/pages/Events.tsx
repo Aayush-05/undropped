@@ -9,6 +9,7 @@ import { CopyButton } from "../components/ui/CopyButton";
 import { Dialog } from "../components/ui/Dialog";
 import { Input, Select } from "../components/ui/Field";
 import { ErrorState } from "../components/ui/ErrorState";
+import { AccessScreen } from "../components/ui/AccessScreen";
 import { EventListSkeleton } from "../components/ui/Skeleton";
 import {
   useEventDetail,
@@ -452,6 +453,10 @@ export function EventsPage() {
       : null;
 
   const ev = detail.data;
+
+  if (events.needsAuth) {
+    return <AccessScreen onAccess={() => events.refresh()} />;
+  }
 
   if (!isDesktop && mobileDetailId && ev) {
     return (

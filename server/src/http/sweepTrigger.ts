@@ -1,0 +1,164 @@
+import { verify as verifyEd, createPublicKey, createHash, timingSafeEqual } from "node:crypto";
+import type { Config } from "../config.js";
+
+/**
+ * QStash-triggered execution (approved production model, D8/D9).
+ *
+ * The deployed demo does not run a polling worker. The same tested
+ * DeliveryEngine runs inside a Vercel function invoked by QStash:
+ *  - every accepted event publishes an immediate (deduplicated) wake-up,
+ *  - each sweep schedules a `notBefore` wake-up at the earliest
+ *    next_attempt_at,
+ *  - a recurring QStash schedule (janitor) guarantees a sweep at least
+ *    every 15 minutes regardless of lost wake-ups,
+ *  - callbacks are authenticated with Upstash's Ed25519 JWT signature —
+ *    the sweep route refuses anything unsigned.
+ *
+ * Honest recovery statement (DEPLOYMENT.md): if Upstash is unavailable,
+ * DELIVERY pauses (never acceptance — ingest keeps returning 202 with
+ * durable storage). Delivery resumes when Upstash does. The janitor
+ * cannot bound that window during a provider outage, because the
+ * janitor itself is a QStash schedule; that is disclosed rather than
+ * papered over. The Railway worker fallback has no such window.
+ */
+
+const QSTASH_PUBLISH_URL = "https://qstash.upstash.io/v2/publish";
+
+export interface SweepPublisher {
+  /** Fire a deduplicated immediate sweep wake-up. */
+  publishNow(): Promise<void>;
+  /** Schedule a wake-up at the earliest due time (skipped past horizon). */
+  scheduleNext(earliestDueMs: number): Promise<void>;
+}
+
+export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
+  if (cfg.sweepTrigger !== "qstash" || !cfg.qstashToken || !cfg.sweepCallbackUrl) {
+    return null;
+  }
+
+  const token = cfg.qstashToken;
+  const callback = cfg.sweepCallbackUrl;
+
+  async function publish(body: object, headers: Record<string, string>): Promise<void> {
+    try {
+      const res = await fetch(QSTASH_PUBLISH_URL, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...headers,
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!res.ok) {
+        console.error(
+          `[sweep] QStash publish failed (${res.status}) — the janitor schedule bounds recovery.`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        "[sweep] QStash publish unreachable — the janitor schedule bounds recovery:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+
+  return {
+    async publishNow() {
+      // 10-second deduplication window (QStash default) coalesces bursts.
+      await publish(
+        { destination: callback, body: "sweep" },
+        { "upstash-deduplication-id": "undropped-sweep-now" },
+      );
+    },
+    async scheduleNext(earliestDueMs: number) {
+      const horizonMs = 15 * 60 * 1000; // the janitor cadence covers the rest
+      const delta = earliestDueMs - Date.now();
+      if (delta > horizonMs) return;
+      const notBefore = Math.max(0, Math.round(delta / 1000));
+      await publish(
+        { destination: callback, body: "sweep", notBefore },
+        { "upstash-deduplication-id": `undropped-sweep-${notBefore}` },
+      );
+    },
+  };
+}
+
+/** The earliest time any delivery becomes due (epoch ms), or null. */
+export async function earliestDueMs(db: import("../db/sql.js").Db): Promise<number | null> {
+  const rows = await db<{ due: Date | null }[]>`
+    SELECT MIN(next_attempt_at) AS due FROM deliveries
+    WHERE status IN ('pending', 'awaiting_retry')`;
+  const due = rows[0]?.due;
+  return due ? new Date(due).getTime() : null;
+}
+
+/**
+ * Verify an Upstash QStash callback signature: a JWS compact JWT signed
+ * with the account's Ed25519 signing key, whose payload pins the
+ * request body hash. No dependency — node:crypto verifies Ed25519.
+ */
+export function verifyQstashSignature(
+  token: string | undefined,
+  currentSigningKey: string,
+  nextSigningKey: string | null,
+  rawBody: string,
+  now = Date.now(),
+): { ok: true } | { ok: false; reason: string } {
+  if (!token) return { ok: false, reason: "Missing upstash-signature header." };
+
+  const parts = token.split(".");
+  if (parts.length !== 3) return { ok: false, reason: "Malformed signature token." };
+  const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
+
+  const tryKey = (signingKey: string): boolean => {
+    let rawKey: Buffer;
+    try {
+      rawKey = Buffer.from(signingKey, "base64");
+    } catch {
+      return false;
+    }
+    if (rawKey.length !== 32) return false;
+    // Wrap the raw Ed25519 public key in an SPKI header for node:crypto.
+    const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), rawKey]);
+    const publicKey = createPublicKey({ key: spki, format: "der", type: "spki" });
+    const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, "utf8");
+    let sig: Buffer;
+    try {
+      sig = Buffer.from(sigB64, "base64url");
+    } catch {
+      return false;
+    }
+    try {
+      return verifyEd(null, signingInput, publicKey, sig);
+    } catch {
+      return false;
+    }
+  };
+
+  const verified = tryKey(currentSigningKey) || (nextSigningKey ? tryKey(nextSigningKey) : false);
+  if (!verified) return { ok: false, reason: "Signature does not match a valid signing key." };
+
+  let payload: { exp?: number; iss?: string; body?: string };
+  try {
+    payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+  } catch {
+    return { ok: false, reason: "Malformed signature payload." };
+  }
+  if (payload.iss !== "Upstash") return { ok: false, reason: "Unexpected issuer." };
+  if (typeof payload.exp !== "number" || payload.exp * 1000 < now) {
+    return { ok: false, reason: "Signature expired." };
+  }
+  // The token pins the request body — verify it end to end.
+  if (typeof payload.body !== "string") {
+    return { ok: false, reason: "Signature payload missing body hash." };
+  }
+  const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("base64");
+  const expected = Buffer.from(payload.body);
+  const actual = Buffer.from(bodyHash);
+  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    return { ok: false, reason: "Body hash mismatch." };
+  }
+  return { ok: true };
+}

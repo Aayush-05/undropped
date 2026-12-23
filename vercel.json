@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run vercel:build",
+  "outputDirectory": "web/dist",
+  "functions": {
+    "api/[...route].js": {
+      "memory": 1024,
+      "maxDuration": 90
+    }
+  },
+  "regions": ["bom1"],
+  "rewrites": [
+    { "source": "/ingest/:path*", "destination": "/api/ingest/:path*" },
+    { "source": "/simulators/:name", "destination": "/api/simulators/:name" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
+  ],
+  "crons": [
+    {
+      "path": "/api/health",
+      "schedule": "0 18 * * *"
+    }
+  ]
+}
