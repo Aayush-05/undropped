@@ -40,8 +40,9 @@ export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
 
   async function publish(body: object, headers: Record<string, string>): Promise<void> {
     try {
-      // Path-style publish (the JSON body format fails on the EU endpoint).
-      const publishUrl = `${cfg.qstashUrl}/v2/publish/${callback}`;
+      const base = cfg.qstashUrl?.replace(/\/$/, "") ?? "https://qstash.upstash.io";
+      const publishUrl = `${base}/v2/publish/${callback}`;
+      console.log(`[sweep] publishing QStash wake-up: ${publishUrl.substring(0, 60)}...`);
       const res = await fetch(publishUrl, {
         method: "POST",
         headers: {
@@ -50,12 +51,12 @@ export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
           ...headers,
         },
         body: typeof body === "object" && "body" in body ? String(body.body) : JSON.stringify(body),
-        signal: AbortSignal.timeout(2000),
+        signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) {
-        console.error(
-          `[sweep] QStash publish failed (${res.status}) — the janitor schedule bounds recovery.`,
-        );
+        console.error(`[sweep] QStash publish failed (${res.status}) — the janitor schedule bounds recovery.`);
+      } else {
+        console.log(`[sweep] QStash publish accepted (${res.status})`);
       }
     } catch (err) {
       console.error(
@@ -67,10 +68,13 @@ export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
 
   return {
     async publishNow() {
-      // 10-second deduplication window (QStash default) coalesces bursts.
+      // Unique dedup ID per publish — a fixed ID suppresses repeat
+      // wake-ups within QStash's deduplication window, which starves the
+      // sweep when events arrive in bursts.
+      const stamp = Date.now();
       await publish(
-        { destination: callback, body: "sweep" },
-        { "upstash-deduplication-id": "undropped-sweep-now" },
+        { body: "sweep" },
+        { "upstash-deduplication-id": `undropped-sweep-${stamp}` },
       );
     },
     async scheduleNext(earliestDueMs: number) {
@@ -79,8 +83,11 @@ export function makeSweepPublisher(cfg: Config): SweepPublisher | null {
       if (delta > horizonMs) return;
       const notBefore = Math.max(0, Math.round(delta / 1000));
       await publish(
-        { destination: callback, body: "sweep", notBefore },
-        { "upstash-deduplication-id": `undropped-sweep-${notBefore}` },
+        { body: "sweep", notBefore },
+        {
+          "upstash-deduplication-id": `undropped-sweep-${notBefore}`,
+          "upstash-not-before": String(notBefore),
+        },
       );
     },
   };
