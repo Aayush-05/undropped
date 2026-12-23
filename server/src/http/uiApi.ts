@@ -186,7 +186,7 @@ async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<un
 }
 
 const EventQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(200).default(50),
+  limit: z.coerce.number().int().min(1).max(200).default(200),
   q: z.string().max(120).optional(),
   destination_id: z.string().uuid().optional(),
   status: z.enum(["all", "delivered", "awaiting", "failed"]).default("all"),

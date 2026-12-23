@@ -97,26 +97,28 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
       if (!key) return reply.status(500).send({ error: "Sweep not configured." });
       const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? "");
       const sig = req.headers["upstash-signature"] as string | undefined;
-      console.log(`[sweep] callback received: sig=${sig ? sig.substring(0, 20) + "..." : "MISSING"} body=${raw.substring(0, 30)}`);
       const verified = verifyQstashSignature(sig, key, cfg.qstashNextSigningKey, raw);
       if (!verified.ok) {
-        console.log(`[sweep] signature rejected: ${verified.reason}`);
         return reply.status(401).send({ error: `Refused: ${verified.reason}` });
       }
-      console.log("[sweep] signature verified, running sweep");
     }
 
-    // Run available work within the function's time budget. Anything
-    // left stays in Postgres; the next wake-up or the janitor claims it.
+    // Run available work within the function's time budget. The engine
+    // processes one concurrency-limited wave at a time; after draining,
+    // loop again to claim the next wave until the queue is empty or the
+    // time budget runs out. Anything left stays in Postgres; the next
+    // wake-up or the janitor claims it.
     const started = Date.now();
     let total = 0;
     for (;;) {
       const stats = await engine.sweepOnce();
       total += stats.claimed;
-      if (stats.claimed === 0 || Date.now() - started > 50_000) break;
-      if (!engine.hasCapacity()) break;
+      if (stats.claimed === 0) break;
+      // Drain the in-flight wave before claiming the next batch —
+      // otherwise the loop breaks on hasCapacity() after one wave.
+      await engine.drain();
+      if (Date.now() - started > 50_000) break;
     }
-    await engine.drain();
 
     // Precise follow-up at the earliest due time, when within horizon.
     const due = await earliestDueMs(db);
