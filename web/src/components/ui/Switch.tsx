@@ -1,0 +1,45 @@
+import { cn } from "../../lib/cn";
+
+/**
+ * A switch used for playground simulator modes. Purely presentational in
+ * Milestone 2 (disabled with reasons); wired to the real pipeline in M4.
+ */
+export function Switch({
+  checked,
+  onCheckedChange,
+  disabled,
+  label,
+  className,
+}: {
+  checked: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  disabled?: boolean;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      className={cn(
+        "relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border transition-colors duration-100",
+        checked
+          ? "border-ok bg-ok/15"
+          : "border-line-strong bg-subtle-2",
+        disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+        className,
+      )}
+      onClick={() => onCheckedChange?.(!checked)}
+    >
+      <span
+        className={cn(
+          "inline-block h-3 w-3 rounded-full transition-transform duration-100",
+          checked ? "translate-x-4 bg-ok" : "translate-x-0.5 bg-ink-3",
+        )}
+      />
+    </button>
+  );
+}

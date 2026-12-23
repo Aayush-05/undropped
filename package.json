@@ -1,0 +1,10 @@
+{
+  "name": "undropped",
+  "private": true,
+  "workspaces": [
+    "web"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

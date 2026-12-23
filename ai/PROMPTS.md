@@ -51,3 +51,25 @@ reported credit lock + Nov 2026 security incident), and Vercel Queues
 public beta (1M ops/mo, experimentalTriggers, no native schedules).
 → Decision: Vercel + Supabase + QStash primary, Railway zero-code-change
 fallback, transport-agnostic `runSweep()` engine (D8–D10).
+
+## 2026-12-23 — Milestone 2: Design
+
+**Prompt 007 (human, from the original directive).** Establish visual
+direction, define design tokens, map user journeys, design the primary
+screens, implement a reviewable initial interface with clearly identified
+fixture data, then stop for visual review.
+
+**Prompt 008 (AI-initiated, visual QA).** "The first generated interface is
+a draft." Rendered every screen in a real browser at 1440px and 390px via
+an iframe capture harness (`web/public/preview.html`) and audited the DOM
+programmatically — this AI session cannot read images, so the pixel-level
+review is the human's at the milestone stop, while the structural audit is
+automated. Found and fixed: (1) mobile horizontal overflow on Events and
+Playground caused by `min-width: auto` grid/flex items containing
+`truncate` (nowrap) content — fixed with `min-w-0` on every shrinkable
+item; (2) the Chromium fieldset intrinsic-sizing bug — replaced
+`fieldset/legend` with a `role="group"` block; (3) refined the audit
+heuristic to skip inline elements visually clipped by `overflow: hidden`
+ancestors (geometric rect extends, paint does not). Re-audit: zero
+unclipped overflow across 10 screen/viewport combinations. 15 screenshots
+preserved in `docs/screenshots/m2/`.

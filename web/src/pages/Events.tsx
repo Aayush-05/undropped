@@ -1,0 +1,520 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ArrowLeft, Search, SlidersHorizontal } from "lucide-react";
+import { PageHeader } from "../components/ui/PageHeader";
+import { StatusDot, StatusChip } from "../components/ui/Status";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Button } from "../components/ui/Button";
+import { CopyButton } from "../components/ui/CopyButton";
+import { Input, Select } from "../components/ui/Field";
+import { useFixtures } from "../fixtures/store";
+import type { WebhookEvent, Delivery, Attempt } from "../fixtures/types";
+import { deliveryMeta, eventRollup, outcomeMeta } from "../lib/status";
+import {
+  absoluteTime,
+  clockTime,
+  formatBytes,
+  inAbout,
+  timeAgo,
+} from "../lib/time";
+import { useMediaQuery } from "../lib/useMediaQuery";
+import { cn } from "../lib/cn";
+
+type StatusFilter = "all" | "delivered" | "awaiting" | "failed";
+
+const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
+  { value: "all", label: "All states" },
+  { value: "delivered", label: "Delivered" },
+  { value: "awaiting", label: "Awaiting retry" },
+  { value: "failed", label: "Failed" },
+];
+
+function rollupMatches(rollup: ReturnType<typeof eventRollup>, filter: StatusFilter) {
+  if (filter === "all") return true;
+  if (filter === "awaiting") return rollup === "awaiting" || rollup === "in_flight";
+  return rollup === filter;
+}
+
+function failureLine(ev: WebhookEvent): { text: string; tone: "warn" | "danger" } | null {
+  const failed = ev.deliveries.filter((d) => d.status === "failed");
+  const awaiting = ev.deliveries.filter(
+    (d) => d.status === "awaiting_retry" || d.status === "pending",
+  );
+  if (failed.length > 0) {
+    const d = failed[0];
+    return {
+      text: `${d.destinationName} — ${d.lastError ?? "failed"} (${failed.length} of ${ev.deliveries.length})`,
+      tone: "danger",
+    };
+  }
+  if (awaiting.length > 0) {
+    const d = awaiting[0];
+    return {
+      text: `${d.destinationName} — retrying (${d.attemptCount} of ${d.maxAttempts})`,
+      tone: "warn",
+    };
+  }
+  return null;
+}
+
+function EventRow({
+  ev,
+  selected,
+  onSelect,
+}: {
+  ev: WebhookEvent;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const failure = failureLine(ev);
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-selected={selected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={cn(
+        "relative cursor-pointer border-b border-line px-3.5 py-2.5 transition-colors duration-100 last:border-0",
+        selected ? "bg-subtle" : "hover:bg-subtle/60",
+      )}
+    >
+      {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink">
+          {ev.type}
+        </span>
+        <span
+          className="shrink-0 text-xs text-ink-3 tnum"
+          title={absoluteTime(ev.receivedAt)}
+        >
+          {timeAgo(ev.receivedAt)}
+        </span>
+      </div>
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-2xs text-ink-3">
+          {ev.source} · {formatBytes(ev.payloadBytes)}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
+          {ev.deliveries.map((d) => {
+            const meta = deliveryMeta(d.status);
+            return (
+              <StatusDot
+                key={d.id}
+                tone={meta.tone}
+                pulse={meta.pulse}
+                className="h-1.5 w-1.5"
+              />
+            );
+          })}
+        </span>
+      </div>
+      {failure && (
+        <p
+          className={cn(
+            "mt-1 truncate text-xs",
+            failure.tone === "danger" ? "text-danger" : "text-warn",
+          )}
+        >
+          {failure.text}
+        </p>
+      )}
+      <span className="sr-only">
+        {ev.deliveries
+          .map((d) => `${d.destinationName}: ${deliveryMeta(d.status).label}`)
+          .join(", ")}
+      </span>
+    </div>
+  );
+}
+
+function AttemptRow({ attempt }: { attempt: Attempt }) {
+  const meta = outcomeMeta(attempt.outcome, attempt.statusCode);
+  return (
+    <li className="flex items-baseline gap-2.5 text-xs">
+      <span className="w-5 shrink-0 font-mono text-ink-3">#{attempt.attemptNumber}</span>
+      <span className="w-16 shrink-0 font-mono text-ink-3">
+        {attempt.startedAt ? clockTime(attempt.startedAt) : "—"}
+      </span>
+      <span
+        className={cn(
+          "w-14 shrink-0 font-mono font-medium",
+          meta.tone === "ok"
+            ? "text-ok"
+            : meta.tone === "danger"
+              ? "text-danger"
+              : "text-warn",
+        )}
+      >
+        {meta.code}
+      </span>
+      <span className="w-14 shrink-0 font-mono text-ink-3 tnum">
+        {attempt.latencyMs != null ? `${attempt.latencyMs}ms` : "—"}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-ink-2" title={meta.reason}>
+        {meta.reason === "Delivered"
+          ? "delivered"
+          : meta.reason}
+      </span>
+    </li>
+  );
+}
+
+function DeliveryBlock({ d }: { d: Delivery }) {
+  const meta = deliveryMeta(d.status);
+  return (
+    <div className="rounded-md border border-line bg-surface p-3.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="text-sm font-medium text-ink">{d.destinationName}</span>
+        <StatusChip tone={meta.tone} label={meta.label} pulse={meta.pulse} />
+        <span className="ml-auto flex items-center gap-1">
+          <span className="font-mono text-2xs text-ink-3">{d.id}</span>
+          <CopyButton value={d.id} title="Copy delivery id — stable across retries" />
+        </span>
+      </div>
+
+      {d.attempts.length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {d.attempts.map((a) => (
+            <AttemptRow key={a.id} attempt={a} />
+          ))}
+        </ul>
+      )}
+
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-2">
+          {d.status === "awaiting_retry" && d.nextAttemptAt && (
+            <>
+              Next attempt in{" "}
+              <span className="font-medium text-warn">
+                {inAbout(new Date(d.nextAttemptAt).getTime() - Date.now())}
+              </span>{" "}
+              (attempt {d.attemptCount + 1} of {d.maxAttempts})
+            </>
+          )}
+          {d.status === "in_flight" && "Attempt in progress…"}
+          {d.status === "delivered" &&
+            d.attemptCount > 1 &&
+            `Delivered on attempt ${d.attemptCount}`}
+          {d.status === "delivered" && d.attemptCount === 1 && "Delivered on first attempt"}
+          {d.status === "failed" && (
+            <span className="text-danger">
+              Retries exhausted after {d.attemptCount} attempts
+            </span>
+          )}
+          {d.status === "pending" && "Queued for delivery"}
+        </p>
+        {d.status === "failed" && (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled
+            title="Individual replay connects to the live pipeline in Milestone 4"
+          >
+            Replay
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ArrivalBlock({ ev }: { ev: WebhookEvent }) {
+  const rows: Array<{ k: string; v: React.ReactNode }> = [
+    {
+      k: "event id",
+      v: (
+        <span className="flex items-center gap-1">
+          <span className="font-mono text-xs">{ev.id}</span>
+          <CopyButton value={ev.id} title="Copy event id" />
+        </span>
+      ),
+    },
+    {
+      k: "received",
+      v: (
+        <span>
+          {absoluteTime(ev.receivedAt)}{" "}
+          <span className="text-ink-3">({timeAgo(ev.receivedAt)} ago)</span>
+        </span>
+      ),
+    },
+    { k: "source", v: <span className="font-mono text-xs">{ev.source}</span> },
+    { k: "endpoint", v: <span className="font-mono text-xs">{ev.endpoint}</span> },
+    { k: "payload", v: formatBytes(ev.payloadBytes) },
+  ];
+  return (
+    <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-sm">
+      {rows.map((r) => (
+        <div key={r.k} className="col-span-full grid grid-cols-subgrid">
+          <dt className="text-xs text-ink-3">{r.k}</dt>
+          <dd className="min-w-0 truncate text-ink">{r.v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PayloadBlock({ ev }: { ev: WebhookEvent }) {
+  const [expanded, setExpanded] = useState(false);
+  const text = useMemo(() => JSON.stringify(ev.payload, null, 2), [ev.payload]);
+  const LIMIT = 20000;
+  const truncated = text.length > LIMIT && !expanded;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <span className="text-2xs font-medium uppercase tracking-widest text-ink-3">
+          Payload
+        </span>
+        <span className="flex items-center gap-2 text-xs text-ink-3">
+          {formatBytes(ev.payloadBytes)}
+          <CopyButton value={text} label="Copy JSON" title="Copy formatted payload" />
+        </span>
+      </div>
+      <pre className="mt-2 max-h-96 overflow-auto rounded-md border border-line bg-subtle/50 p-3 font-mono text-xs leading-relaxed text-ink">
+        {truncated ? text.slice(0, LIMIT) : text}
+      </pre>
+      {truncated && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-2"
+          onClick={() => setExpanded(true)}
+        >
+          Show full payload ({formatBytes(ev.payloadBytes)})
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) {
+  return (
+    <div className="space-y-6">
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink lg:hidden"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to events
+        </button>
+      )}
+
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="font-mono text-base font-semibold text-ink">{ev.type}</h2>
+          <CopyButton value={ev.id} label={ev.id} />
+        </div>
+        <ArrivalBlock ev={ev} />
+      </div>
+
+      <section className="space-y-2.5">
+        <h3 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
+          Deliveries
+        </h3>
+        {ev.deliveries.map((d) => (
+          <DeliveryBlock key={d.id} d={d} />
+        ))}
+      </section>
+
+      <PayloadBlock ev={ev} />
+    </div>
+  );
+}
+
+export function EventsPage() {
+  const { events, destinations } = useFixtures();
+  const isDesktop = useMediaQuery("(min-width: 1024px)");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileDetailId, setMobileDetailId] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  const statusFilter = (searchParams.get("status") as StatusFilter) ?? "all";
+  const destFilter = searchParams.get("destination") ?? "all";
+
+  // "/" focuses search — a small, Raycast-grade affordance.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (
+        e.key === "/" &&
+        !target.isContentEditable &&
+        target.tagName !== "INPUT" &&
+        target.tagName !== "SELECT" &&
+        target.tagName !== "TEXTAREA"
+      ) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return events.filter((ev) => {
+      if (q) {
+        const hay = `${ev.type} ${ev.source} ${ev.id} ${ev.endpoint}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (destFilter !== "all" && !ev.deliveries.some((d) => d.destinationId === destFilter)) {
+        return false;
+      }
+      return rollupMatches(eventRollup(ev.deliveries), statusFilter);
+    });
+  }, [events, query, statusFilter, destFilter]);
+
+  const selected =
+    events.find((e) => e.id === (isDesktop ? selectedId : mobileDetailId)) ?? null;
+
+  if (!isDesktop && mobileDetailId && selected) {
+    return (
+      <div className="space-y-6">
+        <EventDetail ev={selected} onBack={() => setMobileDetailId(null)} />
+      </div>
+    );
+  }
+
+  const onSelect = (id: string) => {
+    if (isDesktop) setSelectedId(id);
+    else setMobileDetailId(id);
+  };
+
+  const activeDestName =
+    destFilter !== "all"
+      ? destinations.find((d) => d.id === destFilter)?.name
+      : null;
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Events"
+        subtitle={
+          activeDestName
+            ? `Filtered to ${activeDestName} — from the incident workspace`
+            : "Every accepted event, with its delivery outcomes per destination."
+        }
+      />
+
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3" />
+          <Input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter by type, source, or id… (press /)"
+            className="pl-8"
+            aria-label="Filter events"
+          />
+        </div>
+        <div className="flex gap-2.5">
+          <Select
+            value={statusFilter}
+            onChange={(e) => {
+              const v = e.target.value;
+              const next = new URLSearchParams(searchParams);
+              if (v === "all") next.delete("status");
+              else next.set("status", v);
+              setSearchParams(next, { replace: true });
+            }}
+            aria-label="Filter by delivery state"
+            className="sm:w-36"
+          >
+            {STATUS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={destFilter}
+            onChange={(e) => {
+              const v = e.target.value;
+              const next = new URLSearchParams(searchParams);
+              if (v === "all") next.delete("destination");
+              else next.set("destination", v);
+              setSearchParams(next, { replace: true });
+            }}
+            aria-label="Filter by destination"
+            className="sm:w-44"
+          >
+            <option value="all">All destinations</option>
+            {destinations.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div className="min-w-0">
+          <p className="mb-1.5 px-0.5 text-xs text-ink-3 tnum">
+            {filtered.length === events.length
+              ? `${events.length} events`
+              : `${filtered.length} of ${events.length} events`}
+          </p>
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={<SlidersHorizontal />}
+              headline="No events match the current filters"
+              detail="Adjust the search or clear the state and destination filters."
+              action={
+                (query || statusFilter !== "all" || destFilter !== "all") ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setQuery("");
+                      setSearchParams(new URLSearchParams(), { replace: true });
+                    }}
+                  >
+                    Clear filters
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="overflow-hidden rounded-md border border-line bg-surface">
+              {filtered.map((ev) => (
+                <EventRow
+                  key={ev.id}
+                  ev={ev}
+                  selected={selected?.id === ev.id}
+                  onSelect={() => onSelect(ev.id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {isDesktop && (
+          <div className="min-w-0 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
+            {selected ? (
+              <EventDetail ev={selected} />
+            ) : (
+              <EmptyState
+                headline="Select an event"
+                detail="Choose an event to inspect its arrival, delivery attempts and payload."
+                className="lg:mt-6"
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
