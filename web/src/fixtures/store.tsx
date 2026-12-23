@@ -6,11 +6,16 @@ import {
   type ReactNode,
 } from "react";
 import {
-  FIXTURE_DESTINATIONS,
+  BASE_DESTINATIONS,
   FIXTURE_EVENTS,
-  FIXTURE_INCIDENTS,
   FIXTURE_SIMULATORS,
+  INCIDENT_DEFS,
 } from "./data";
+import {
+  deriveDestination,
+  deriveIncident,
+  healthyEvents,
+} from "./derive";
 import type {
   Destination,
   Incident,
@@ -28,86 +33,74 @@ interface FixtureStore {
   simulators: Simulator[];
 }
 
-/** Preview scenarios let the design review see active, healthy and empty states. */
-function healthyEvents(events: WebhookEvent[]): WebhookEvent[] {
-  return events.map((ev) => ({
-    ...ev,
-    deliveries: ev.deliveries.map((d, i) => ({
-      ...d,
-      status: "delivered" as const,
-      lastStatusCode: 200,
-      lastError: undefined,
-      nextAttemptAt: undefined,
-      attempts:
-        d.status === "delivered"
-          ? d.attempts
-          : [
-              {
-                id: d.attempts[d.attempts.length - 1]?.id ?? `${d.id}-a1`,
-                attemptNumber: 1,
-                startedAt: ev.receivedAt,
-                statusCode: 200,
-                latencyMs: 90 + i,
-                outcome: "success" as const,
-              },
-            ],
-    })),
-  }));
-}
-
+/**
+ * Preview scenarios exist so the design review can see active, healthy,
+ * empty, loading and error states. Loading and error render designed
+ * states — they never fabricate data.
+ */
 const FixtureContext = createContext<FixtureStore | null>(null);
 
 export function FixtureProvider({ children }: { children: ReactNode }) {
   const [scenario, setScenario] = useState<Scenario>("active");
 
   const store = useMemo<FixtureStore>(() => {
-    if (scenario === "healthy") {
-      const events = healthyEvents(FIXTURE_EVENTS);
-      return {
-        scenario,
-        setScenario,
-        events,
-        incidents: [],
-        destinations: FIXTURE_DESTINATIONS.map((d) => ({
-          ...d,
-          health: "healthy" as const,
-          lastFailure: undefined,
-          counts24h: {
-            delivered: events.length,
-            awaitingRetry: 0,
-            failed: 0,
-          },
-        })),
-        simulators: FIXTURE_SIMULATORS,
-      };
+    // Loading and error previews use the active dataset; pages render states.
+    if (scenario === "loading" || scenario === "error") {
+      return build("active", setScenario);
     }
-    if (scenario === "empty") {
-      return {
-        scenario,
-        setScenario,
-        events: [],
-        incidents: [],
-        destinations: FIXTURE_DESTINATIONS.map((d) => ({
-          ...d,
-          health: "idle" as const,
-          lastDeliveryAt: undefined,
-          lastFailure: undefined,
-          counts24h: { delivered: 0, awaitingRetry: 0, failed: 0 },
-        })),
-        simulators: FIXTURE_SIMULATORS,
-      };
-    }
-    return {
-      scenario,
-      setScenario,
-      events: FIXTURE_EVENTS,
-      incidents: FIXTURE_INCIDENTS,
-      destinations: FIXTURE_DESTINATIONS,
-      simulators: FIXTURE_SIMULATORS,
-    };
+    return build(scenario, setScenario);
   }, [scenario]);
 
-  return <FixtureContext.Provider value={store}>{children}</FixtureContext.Provider>;
+  return (
+    <FixtureContext.Provider value={store}>
+      {children}
+    </FixtureContext.Provider>
+  );
+}
+
+function build(
+  scenario: Scenario,
+  setScenario: (s: Scenario) => void,
+): FixtureStore {
+  if (scenario === "healthy") {
+    const events = healthyEvents(FIXTURE_EVENTS);
+    const incidents = INCIDENT_DEFS.filter((d) => d.status === "resolved").map(
+      (d) => deriveIncident(d, events),
+    );
+    return {
+      scenario: "healthy",
+      setScenario,
+      events,
+      incidents,
+      destinations: BASE_DESTINATIONS.map((b) =>
+        deriveDestination(b, events, incidents),
+      ),
+      simulators: FIXTURE_SIMULATORS,
+    };
+  }
+  if (scenario === "empty") {
+    return {
+      scenario: "empty",
+      setScenario,
+      events: [],
+      incidents: [],
+      destinations: BASE_DESTINATIONS.map((b) =>
+        deriveDestination(b, [], []),
+      ),
+      simulators: FIXTURE_SIMULATORS,
+    };
+  }
+  const incidents = INCIDENT_DEFS.map((d) => deriveIncident(d, FIXTURE_EVENTS));
+  return {
+    scenario: "active",
+    setScenario,
+    events: FIXTURE_EVENTS,
+    incidents,
+    destinations: BASE_DESTINATIONS.map((b) =>
+      deriveDestination(b, FIXTURE_EVENTS, incidents),
+    ),
+    simulators: FIXTURE_SIMULATORS,
+  };
 }
 
 export function useFixtures(): FixtureStore {

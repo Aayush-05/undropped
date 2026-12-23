@@ -76,3 +76,53 @@ Radii capped at 8px; most elements 4–6px. No nested-card ornament.
 An open catch basin (ink bracket) holding an ember dot — an event, held.
 Legible at 16px favicon; no clouds, shields, bolts or sparkles. Wordmark:
 lowercase `undropped`, 600 weight, tight tracking.
+
+## Refinement pass (post-review, 2026-12-23)
+
+The first draft read as a generic admin tool. Changes made after the
+owner's review, with rationale (before: `docs/screenshots/m2/`, after:
+`docs/screenshots/m2-refined/`):
+
+1. **A dominant focal point per page.** Overview now opens with a
+   sentence-sized status headline ("alert-relay needs replay") with a
+   18–20px semibold statement and a danger/warn/ok dot — the intervene-or-
+   not answer lands before any statistic. Generic counts moved to the
+   bottom strip.
+2. **Brand accent separated from warning color.** `warn` moved from
+   amber-orange `#b45309` to the distinctly yellower `#a16207`; ember
+   `#c2410c` is now unambiguously *brand*, amber unambiguously *system*.
+3. **Metrics derived from one dataset.** Destination stats, incident
+   counts, and overview totals are all computed in
+   `src/fixtures/derive.ts` from the same event list — the earlier draft
+   hardcoded "842 delivered" beside a strip showing 27, which contradicted
+   itself. Overview/destination/incident counts can no longer disagree.
+4. **The final retry never lies.** An exhausted delivery's last attempt
+   now reads "Retries exhausted" with "6 of 6 — limit reached" and
+   "Terminal — will not retry until replayed"; previously every retryable
+   attempt claimed "another attempt is scheduled".
+5. **Events and deliveries never conflated.** The overview strip reads
+   "10 events · 30 deliveries · 18 delivered…"; incident stats label
+   events-affected separately from deliveries.
+6. **Incidents as the signature screen.** Each episode is now a
+   report-style block: destination title, four large tabular stats
+   (affected / recovered / retrying / need replay), a 6px outcome bar, a
+   plain-language recovery sentence, and a scoped replay action whose
+   caption states the duplicate-safety rule.
+7. **Attempt history as an aligned readout.** Attempts render as a
+   bordered table (# / time / code / outcome + latency) instead of loose
+   lines, with the delivery id shown as the stable idempotency key.
+8. **Playground as a test bench.** Simulated destinations sit under a
+   "Test environment" heading; send buttons respond with an honest
+   inline notice (fixture mode — nothing is sent, links to outcomes come
+   with the live pipeline) rather than dead disabled buttons.
+9. **Accessibility hardening.** Tertiary ink darkened from `#857f78`
+   (3.6–4.0:1) to `#6d6862` (≥5:1) after an automated contrast audit
+   failed it at AA. Re-audit: every text element ≥4.5:1.
+10. **Responsive hardening.** Overflow audited at 320/375/390/430/1440 —
+    clean; critical incident counts and failure reasons wrap instead of
+    truncating; simulator rows restructured so names never wrap
+    awkwardly; payloads and long ids use `break-all` where needed.
+11. **Designed loading and error states**, previewable via the fixture
+    scenario switch (Active / Healthy / Empty / Loading / Error) —
+    skeletons and a "stored events are safe while this view is
+    unavailable" error panel.

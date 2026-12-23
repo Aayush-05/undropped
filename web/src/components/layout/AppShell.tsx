@@ -58,13 +58,15 @@ function FixturePreviewBlock() {
     { id: "active", label: "Active" },
     { id: "healthy", label: "Healthy" },
     { id: "empty", label: "Empty" },
+    { id: "loading", label: "Loading" },
+    { id: "error", label: "Error" },
   ];
   return (
     <div className="mt-auto mb-4 px-3">
       <p className="text-2xs font-medium uppercase tracking-widest text-ink-3">
         Fixture preview
       </p>
-      <div className="mt-2 flex gap-0.5 rounded-sm border border-line bg-subtle p-0.5">
+      <div className="mt-2 grid grid-cols-3 gap-1 rounded-sm border border-line bg-subtle p-1">
         {options.map((o) => (
           <button
             key={o.id}
@@ -72,7 +74,10 @@ function FixturePreviewBlock() {
             onClick={() => setScenario(o.id)}
             aria-pressed={scenario === o.id}
             className={cn(
-              "h-5 flex-1 rounded-[3px] text-2xs font-medium transition-colors duration-100",
+              "h-5 rounded-[3px] text-2xs font-medium transition-colors duration-100",
+              o.id === "loading" || o.id === "error"
+                ? "col-span-1"
+                : "",
               scenario === o.id
                 ? "bg-surface text-ink shadow-sm"
                 : "text-ink-3 hover:text-ink",

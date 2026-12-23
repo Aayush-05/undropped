@@ -17,7 +17,7 @@
   /* Ink */
   --color-ink: #1c1917;
   --color-ink-2: #5f5b56;
-  --color-ink-3: #857f78;
+  --color-ink-3: #6d6862;
 
   /* Lines */
   --color-line: #e7e5e2;
@@ -28,11 +28,12 @@
   --color-accent-strong: #9a3412;
   --color-accent-soft: #f8e9dd;
 
-  /* System states */
+  /* System states — warn is deliberately yellower than the ember accent
+     so brand color and warning color never read as the same thing */
   --color-ok: #15803d;
   --color-ok-soft: #edf5ee;
-  --color-warn: #b45309;
-  --color-warn-soft: #fbf2e2;
+  --color-warn: #a16207;
+  --color-warn-soft: #f8efdb;
   --color-danger: #b91c1c;
   --color-danger-soft: #fbeeee;
 

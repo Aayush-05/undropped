@@ -1,6 +1,5 @@
 import type { AttemptOutcome, DeliveryStatus, DestinationHealth, IncidentStatus } from "../fixtures/types";
 import type { Tone } from "../components/ui/Status";
-
 /** One shared vocabulary so status reads identically on every screen. */
 
 export interface Meta {
@@ -39,6 +38,8 @@ export function healthMeta(health: DestinationHealth): Meta {
   switch (health) {
     case "healthy":
       return { tone: "ok", label: "Healthy" };
+    case "degraded":
+      return { tone: "warn", label: "Degraded — recovering" };
     case "failing":
       return { tone: "danger", label: "Failing" };
     case "paused":

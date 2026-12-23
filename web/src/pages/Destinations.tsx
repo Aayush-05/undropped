@@ -3,6 +3,8 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { StatusChip } from "../components/ui/Status";
 import { Button } from "../components/ui/Button";
 import { CopyButton } from "../components/ui/CopyButton";
+import { ErrorState } from "../components/ui/ErrorState";
+import { SectionSkeleton } from "../components/ui/Skeleton";
 import {
   RowMenu,
   RowMenuContent,
@@ -13,8 +15,30 @@ import { useFixtures } from "../fixtures/store";
 import { healthMeta } from "../lib/status";
 import { timeAgo } from "../lib/time";
 
+const GRID =
+  "md:grid md:grid-cols-[minmax(0,2.6fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_auto] md:items-center md:gap-4";
+
 export function DestinationsPage() {
-  const { destinations } = useFixtures();
+  const { destinations, scenario } = useFixtures();
+
+  if (scenario === "loading") {
+    return (
+      <div className="space-y-7">
+        <PageHeader title="Destinations" subtitle="Loading destinations…" />
+        <SectionSkeleton />
+        <SectionSkeleton />
+        <SectionSkeleton />
+      </div>
+    );
+  }
+  if (scenario === "error") {
+    return (
+      <div className="space-y-7">
+        <PageHeader title="Destinations" subtitle="Destination management" />
+        <ErrorState resource="destinations" />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -34,12 +58,20 @@ export function DestinationsPage() {
         }
       />
 
-      <div className="hidden gap-3 px-4 text-2xs font-medium uppercase tracking-widest text-ink-3 md:flex">
-        <span className="min-w-0 flex-[2.4]">Destination</span>
-        <span className="min-w-0 flex-1">Health</span>
-        <span className="min-w-0 flex-1">Last 24h</span>
-        <span className="min-w-0 flex-[0.7]">Config</span>
-        <span className="w-8" aria-hidden="true" />
+      <div className={GRID}>
+        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
+          Destination
+        </span>
+        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
+          Health
+        </span>
+        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
+          Deliveries · 24h
+        </span>
+        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
+          Config
+        </span>
+        <span className="hidden w-8 md:block" aria-hidden="true" />
       </div>
 
       <div className="overflow-hidden rounded-md border border-line bg-surface">
@@ -48,12 +80,16 @@ export function DestinationsPage() {
           return (
             <div
               key={d.id}
-              className="flex flex-col gap-2 border-b border-line px-4 py-3.5 last:border-0 md:flex-row md:items-center md:gap-3"
+              className={`${GRID} flex-col gap-2 border-b border-line px-4 py-2.5 last:border-0 md:flex-row md:py-3.5`}
             >
-              <div className="min-w-0 md:flex-[2.4]">
-                <p className="truncate text-sm font-medium text-ink">{d.name}</p>
-                <p className="mt-0.5 flex items-center gap-1 truncate font-mono text-2xs text-ink-3">
-                  <span className="truncate">{d.url}</span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink" title={d.name}>
+                  {d.name}
+                </p>
+                <p className="mt-0.5 flex items-center gap-1">
+                  <span className="min-w-0 truncate font-mono text-2xs text-ink-3" title={d.url}>
+                    {d.url}
+                  </span>
                   <CopyButton value={d.url} title="Copy URL" />
                 </p>
                 <p className="mt-0.5 font-mono text-2xs text-ink-3">
@@ -61,17 +97,19 @@ export function DestinationsPage() {
                 </p>
               </div>
 
-              <div className="min-w-0 md:flex-1">
+              <div className="min-w-0">
                 <StatusChip tone={meta.tone} label={meta.label} />
                 {d.lastFailure && (
-                  <p className="mt-0.5 truncate text-xs text-danger">
-                    {d.lastFailure.reason} · {timeAgo(d.lastFailure.at)} ago
+                  <p className="mt-0.5 text-xs text-ink-2">
+                    <span className="text-danger">{d.lastFailure.reason}</span>
+                    <span className="text-ink-3"> · {timeAgo(d.lastFailure.at)} ago</span>
                   </p>
                 )}
               </div>
 
-              <p className="text-xs text-ink-2 tnum md:flex-1">
+              <p className="text-xs text-ink-3 tnum">
                 {d.counts24h.delivered} delivered
+                {d.counts24h.inFlight > 0 && ` · ${d.counts24h.inFlight} in flight`}
                 {d.counts24h.awaitingRetry > 0 && (
                   <span className="text-warn"> · {d.counts24h.awaitingRetry} retrying</span>
                 )}
@@ -80,7 +118,7 @@ export function DestinationsPage() {
                 )}
               </p>
 
-              <p className="font-mono text-2xs text-ink-3 md:flex-[0.7]">
+              <p className="font-mono text-2xs text-ink-3">
                 {d.timeoutMs / 1000}s timeout · {d.concurrency} concurrent
               </p>
 
@@ -96,10 +134,7 @@ export function DestinationsPage() {
                     </button>
                   </RowMenuTrigger>
                   <RowMenuContent>
-                    <RowMenuItem
-                      disabled
-                      onSelect={() => undefined}
-                    >
+                    <RowMenuItem disabled onSelect={() => undefined}>
                       <span
                         title={
                           d.paused
@@ -110,11 +145,7 @@ export function DestinationsPage() {
                         {d.paused ? "Resume" : "Pause"}
                       </span>
                     </RowMenuItem>
-                    <RowMenuItem
-                      disabled
-                      destructive
-                      onSelect={() => undefined}
-                    >
+                    <RowMenuItem disabled destructive onSelect={() => undefined}>
                       <span title="Removing a destination requires the live pipeline (Milestone 4)">
                         Remove
                       </span>
@@ -128,7 +159,7 @@ export function DestinationsPage() {
       </div>
 
       <p className="text-xs text-ink-3">
-        In demo mode, destination URLs are restricted to undropped's simulated
+        In demo mode, destination URLs are restricted to undropped’s simulated
         endpoints. Self-hosted deployments can deliver to any URL behind SSRF
         guards.
       </p>

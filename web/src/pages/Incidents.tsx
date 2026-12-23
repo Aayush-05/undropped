@@ -4,18 +4,52 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { StatusChip } from "../components/ui/Status";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Button, buttonClass } from "../components/ui/Button";
-import { cn } from "../lib/cn";
 import { OutcomeBar } from "../components/ui/OutcomeBar";
+import { ErrorState } from "../components/ui/ErrorState";
+import { SectionSkeleton } from "../components/ui/Skeleton";
 import { useFixtures } from "../fixtures/store";
 import type { Incident } from "../fixtures/types";
 import { incidentMeta } from "../lib/status";
 import { absoluteTime, timeAgo } from "../lib/time";
+import { cn } from "../lib/cn";
 
 function SectionLabel({ children }: { children: string }) {
   return (
-    <h2 className="mb-2 text-2xs font-medium uppercase tracking-widest text-ink-3">
+    <h2 className="mb-2.5 text-2xs font-medium uppercase tracking-widest text-ink-3">
       {children}
     </h2>
+  );
+}
+
+function Stat({
+  value,
+  label,
+  tone,
+}: {
+  value: number;
+  label: string;
+  tone?: "ok" | "warn" | "danger";
+}) {
+  return (
+    <div className="min-w-0">
+      <p
+        className={cn(
+          "text-lg font-semibold leading-none tnum",
+          tone === "ok"
+            ? "text-ok"
+            : tone === "warn"
+              ? "text-warn"
+              : tone === "danger"
+                ? "text-danger"
+                : "text-ink",
+        )}
+      >
+        {value}
+      </p>
+      <p className="mt-1 text-2xs font-medium uppercase tracking-wide text-ink-3">
+        {label}
+      </p>
+    </div>
   );
 }
 
@@ -25,113 +59,128 @@ function IncidentBlock({ inc }: { inc: Incident }) {
 
   return (
     <section className="rounded-md border border-line bg-surface">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-3">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5 border-b border-line px-5 py-4">
+        <h3 className="text-base font-semibold tracking-tight text-ink">
+          {inc.destinationName}
+        </h3>
         <StatusChip tone={meta.tone} label={meta.label} />
-        <span className="text-sm font-medium text-ink">{inc.destinationName}</span>
         <span
-          className="text-xs text-ink-3"
+          className="ml-auto text-xs text-ink-3"
           title={absoluteTime(inc.openedAt)}
         >
           began {timeAgo(inc.openedAt)} ago
         </span>
       </div>
 
-      <div className="space-y-3.5 px-4 py-3.5">
-        <div>
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="flex items-baseline gap-1">
-              <span className="text-sm font-medium text-ok tnum">{c.delivered}</span>
-              <span className="text-xs text-ink-2">delivered</span>
-            </span>
-            <span className="flex items-baseline gap-1">
-              <span
-                className={cn(
-                  "text-sm font-medium tnum",
-                  c.awaitingRetry > 0 ? "text-warn" : "text-ink-3",
-                )}
-              >
-                {c.awaitingRetry}
-              </span>
-              <span className="text-xs text-ink-2">awaiting retry</span>
-            </span>
-            <span className="flex items-baseline gap-1">
-              <span
-                className={cn(
-                  "text-sm font-medium tnum",
-                  c.failed > 0 ? "text-danger" : "text-ink-3",
-                )}
-              >
-                {c.failed}
-              </span>
-              <span className="text-xs text-ink-2">failed</span>
-            </span>
-            <span className="ml-auto text-xs text-ink-3">
-              {c.events} events affected
-            </span>
-          </div>
-          <OutcomeBar
-            delivered={c.delivered}
-            awaiting={c.awaitingRetry}
-            failed={c.failed}
-            className="mt-2.5"
+      <div className="space-y-4 px-5 py-4">
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+          <Stat value={c.events} label="events affected" />
+          <Stat value={c.delivered} label="recovered automatically" tone="ok" />
+          <Stat
+            value={c.awaitingRetry}
+            label="still retrying"
+            tone={c.awaitingRetry > 0 ? "warn" : undefined}
+          />
+          <Stat
+            value={c.failed}
+            label="need replay"
+            tone={c.failed > 0 ? "danger" : undefined}
           />
         </div>
 
-        <p className="text-sm text-ink-2">
-          {inc.status === "recovering" ? (
+        <OutcomeBar
+          delivered={c.delivered}
+          awaiting={c.awaitingRetry}
+          failed={c.failed}
+          className="h-1.5"
+        />
+
+        <p className="text-sm leading-relaxed text-ink-2">
+          {inc.status === "needs_intervention" ? (
             <>
-              Automatic recovery is in progress —{" "}
+              Automatic retries stopped after {inc.destinationName} failed six
+              times in a row.{" "}
+              <span className="font-medium text-danger">
+                {c.failed} deliveries are parked as failed
+              </span>{" "}
+              and will not be retried again until you replay them.
+            </>
+          ) : inc.status === "recovering" ? (
+            <>
+              {inc.destinationName} failed intermittently and is back within its
+              retry budget.{" "}
               <span className="font-medium text-ink">
-                no action needed while retries are succeeding.
+                Recovery is automatic — deliveries that are already succeeding
+                are never replayed.
               </span>
             </>
           ) : (
-            <>
-              Automatic retries have stopped for{" "}
-              <span className="font-medium text-danger">
-                {c.failed} deliveries
-              </span>
-              . Replay them once{" "}
-              <span className="font-mono text-xs">{inc.destinationName}</span>{" "}
-              is accepting requests again.
-            </>
+            <>Every delivery in this episode recovered automatically.</>
           )}
         </p>
 
-        <p className="text-xs text-ink-3">
-          {inc.lastFailure && (
-            <>
-              Last failure {timeAgo(inc.lastFailure.at)} ago — {inc.lastFailure.reason}
-            </>
-          )}
-          {inc.lastFailure && inc.lastSuccessAt && " · "}
-          {inc.lastSuccessAt && (
-            <>Last success {timeAgo(inc.lastSuccessAt)} ago</>
-          )}
-        </p>
+        {inc.lastFailure && (
+          <p className="text-xs text-ink-3">
+            Last failure {timeAgo(inc.lastFailure.at)} ago —{" "}
+            {inc.lastFailure.reason}
+            {inc.lastSuccessAt &&
+              ` · last success ${timeAgo(inc.lastSuccessAt)} ago`}
+          </p>
+        )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant={c.failed > 0 ? "primary" : "secondary"}
-            disabled
-            title={
-              c.failed > 0
-                ? "Replays failed deliveries scoped to this incident (Milestone 4)"
-                : "Nothing to replay — automatic recovery is handling the backlog"
-            }
-          >
-            {c.failed > 0 ? `Replay ${c.failed} failed` : "Nothing to replay"}
-          </Button>
-          <Link
-            to={`/events?destination=${inc.destinationId}&status=failed`}
-            className={cn(buttonClass("secondary", "sm"), "no-underline")}
-          >
-            View failed events
-          </Link>
+        <div className="space-y-2 border-t border-line pt-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {c.failed > 0 ? (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled
+                title="Replays only the failed deliveries of this episode — wired in Milestone 4"
+              >
+                Replay {c.failed} failed deliveries
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled
+                title="Nothing to replay — automatic recovery is handling the backlog"
+              >
+                Nothing to replay
+              </Button>
+            )}
+            <Link
+              to={`/events?destination=${inc.destinationId}&status=${inc.status === "needs_intervention" ? "failed" : "awaiting"}`}
+              className={cn(buttonClass("secondary", "sm"), "no-underline")}
+            >
+              View affected events
+            </Link>
+          </div>
+          <p className="text-xs text-ink-3">
+            Replay is scoped to this episode. Deliveries may arrive more than
+            once — destinations should deduplicate by delivery id.
+          </p>
         </div>
       </div>
     </section>
+  );
+}
+
+function ResolvedRow({ inc }: { inc: Incident }) {
+  const c = inc.counts;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2.5 text-ink-3 last:border-0">
+      <CheckCircle2 className="h-4 w-4 text-ok" />
+      <span className="text-sm font-medium text-ink-2">
+        {inc.destinationName}
+      </span>
+      <span className="min-w-0 truncate text-xs" title={`${absoluteTime(inc.openedAt)} → ${inc.closedAt ? absoluteTime(inc.closedAt) : ""}`}>
+        {timeAgo(inc.openedAt)} ago → {inc.closedAt ? `${timeAgo(inc.closedAt)} ago` : "recently"}
+      </span>
+      <span className="ml-auto text-xs tnum">
+        {c.events} events · {c.deliveries} deliveries · all recovered
+      </span>
+    </div>
   );
 }
 
@@ -140,61 +189,61 @@ export function IncidentsPage() {
   const active = incidents.filter((i) => i.status !== "resolved");
   const resolved = incidents.filter((i) => i.status === "resolved");
 
+  if (scenario === "loading") {
+    return (
+      <div className="space-y-7">
+        <PageHeader title="Incidents" subtitle="Loading incidents…" />
+        <SectionSkeleton />
+        <SectionSkeleton />
+      </div>
+    );
+  }
+  if (scenario === "error") {
+    return (
+      <div className="space-y-7">
+        <PageHeader title="Incidents" subtitle="Recovery workspace" />
+        <ErrorState resource="incidents" />
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-7">
+    <div className="space-y-8">
       <PageHeader
         title="Incidents"
         subtitle={
           active.length > 0
-            ? "Failures grouped by destination episode. Replay is scoped — recovering deliveries are left alone."
-            : "Destination failures group here automatically."
+            ? "Failures grouped by destination episode — one problem, not a hundred rows."
+            : resolved.length > 0
+              ? "No open incidents. Resolved episodes stay visible below."
+              : "When a destination starts failing, its deliveries group here automatically."
         }
       />
 
-      {active.length > 0 || resolved.length > 0 ? (
-        <>
-          {active.length > 0 && (
-            <section aria-label="Active incidents" className="space-y-4">
-              <SectionLabel>Active</SectionLabel>
-              {active.map((inc) => (
-                <IncidentBlock key={inc.id} inc={inc} />
-              ))}
-            </section>
-          )}
-
-          {resolved.length > 0 && (
-            <section aria-label="Resolved incidents">
-              <SectionLabel>Resolved</SectionLabel>
-              <div className="rounded-md border border-line bg-surface">
-                {resolved.map((inc) => (
-                  <div
-                    key={inc.id}
-                    className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3 text-ink-3 last:border-0"
-                  >
-                    <CheckCircle2 className="h-4 w-4 text-ok" />
-                    <span className="text-sm font-medium text-ink-2">
-                      {inc.destinationName}
-                    </span>
-                    <span className="text-xs">
-                      {absoluteTime(inc.openedAt)} → {inc.closedAt
-                        ? absoluteTime(inc.closedAt)
-                        : "recently"}
-                    </span>
-                    <span className="ml-auto text-xs tnum">
-                      {inc.counts.deliveries} deliveries · all recovered
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </>
+      {active.length > 0 ? (
+        <section aria-label="Active incidents" className="space-y-5">
+          <SectionLabel>Active</SectionLabel>
+          {active.map((inc) => (
+            <IncidentBlock key={inc.id} inc={inc} />
+          ))}
+        </section>
       ) : (
         <EmptyState
           icon={<CheckCircle2 />}
-          headline={scenario === "empty" ? "No incidents" : "No open incidents"}
-          detail="When a destination starts failing, undropped groups every affected delivery into one episode and tracks recovery here — so hundreds of failures stay one problem, not hundreds."
+          headline="No open incidents"
+          detail="Recovery decisions belong here: when a destination degrades, undropped groups every affected delivery into one episode with its own recovery progress, so hundreds of failures stay one problem."
         />
+      )}
+
+      {resolved.length > 0 && (
+        <section aria-label="Resolved incidents">
+          <SectionLabel>Resolved — last 24h</SectionLabel>
+          <div className="rounded-md border border-line bg-surface">
+            {resolved.map((inc) => (
+              <ResolvedRow key={inc.id} inc={inc} />
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

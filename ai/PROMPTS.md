@@ -73,3 +73,33 @@ heuristic to skip inline elements visually clipped by `overflow: hidden`
 ancestors (geometric rect extends, paint does not). Re-audit: zero
 unclipped overflow across 10 screen/viewport combinations. 15 screenshots
 preserved in `docs/screenshots/m2/`.
+
+## 2026-12-23 — Milestone 2 refinement pass
+
+**Prompt 009 (human, review verdict).** IA and product direction approved;
+visual execution not approved — "it feels like a generic internal
+administration tool." Six-point refinement brief: visual hierarchy with a
+dominant focal point per page; refined identity with the brand accent
+clearly distinguished from warning color; page-specific improvements
+(Incidents as the signature experience, Playground as a test
+environment); mobile hardening at 320/375/390/430; data consistency
+(inconsistent totals, contradictory healthy-state counts, a final retry
+attempt falsely claiming another is scheduled, events-vs-deliveries
+conflation, derived-not-hardcoded fixtures); a quality gate with
+before/after screenshots and PRODUCT.md design rationale. Timebox
+60–90 minutes, no scope expansion.
+
+**Prompt 010 (AI-initiated, refinement execution).** Executed the brief:
+warn token moved to a yellower `#a16207`; a complete fixture-derivation
+layer (`src/fixtures/derive.ts`) so every displayed metric computes from
+one event dataset; Overview reworked around a sentence-level status
+headline with incidents above statistics; Incidents reworked into
+report-style blocks with large tabular stats and scoped-replay captions;
+attempt history as an aligned table with truthful terminal wording;
+Playground reframed as a test bench with honest fixture feedback;
+designed loading and error preview states. Automated re-audit: overflow
+clean at 320/375/390/430/1440; contrast audit failed tertiary ink
+(`#857f78`, 3.6–4.0:1) — darkened to `#6d6862`, re-audit clean at ≥4.5:1.
+20 after-screenshots preserved in `docs/screenshots/m2-refined/` (before
+set retained in `docs/screenshots/m2/`); decisions and rationale recorded
+in `docs/DESIGN.md` for PRODUCT.md.

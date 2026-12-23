@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Search, SlidersHorizontal } from "lucide-react";
 import { PageHeader } from "../components/ui/PageHeader";
 import { StatusDot, StatusChip } from "../components/ui/Status";
 import { EmptyState } from "../components/ui/EmptyState";
-import { Button } from "../components/ui/Button";
+import { Button, buttonClass } from "../components/ui/Button";
 import { CopyButton } from "../components/ui/CopyButton";
 import { Input, Select } from "../components/ui/Field";
+import { ErrorState } from "../components/ui/ErrorState";
+import { EventListSkeleton, Skeleton } from "../components/ui/Skeleton";
 import { useFixtures } from "../fixtures/store";
 import type { WebhookEvent, Delivery, Attempt } from "../fixtures/types";
 import { deliveryMeta, eventRollup, outcomeMeta } from "../lib/status";
@@ -50,7 +52,7 @@ function failureLine(ev: WebhookEvent): { text: string; tone: "warn" | "danger" 
   if (awaiting.length > 0) {
     const d = awaiting[0];
     return {
-      text: `${d.destinationName} — retrying (${d.attemptCount} of ${d.maxAttempts})`,
+      text: `${d.destinationName} — retrying (attempt ${d.attemptCount} of ${d.maxAttempts})`,
       tone: "warn",
     };
   }
@@ -86,7 +88,7 @@ function EventRow({
     >
       {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
       <div className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink">
+        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink" title={ev.type}>
           {ev.type}
         </span>
         <span
@@ -100,7 +102,7 @@ function EventRow({
         <span className="min-w-0 truncate text-2xs text-ink-3">
           {ev.source} · {formatBytes(ev.payloadBytes)}
         </span>
-        <span className="flex shrink-0 items-center gap-1.5" aria-hidden="true">
+        <span className="flex shrink-0 items-center gap-2" aria-hidden="true">
           {ev.deliveries.map((d) => {
             const meta = deliveryMeta(d.status);
             return (
@@ -108,7 +110,7 @@ function EventRow({
                 key={d.id}
                 tone={meta.tone}
                 pulse={meta.pulse}
-                className="h-1.5 w-1.5"
+                className="h-2 w-2"
               />
             );
           })}
@@ -120,6 +122,7 @@ function EventRow({
             "mt-1 truncate text-xs",
             failure.tone === "danger" ? "text-danger" : "text-warn",
           )}
+          title={failure.text}
         >
           {failure.text}
         </p>
@@ -133,17 +136,44 @@ function EventRow({
   );
 }
 
-function AttemptRow({ attempt }: { attempt: Attempt }) {
+/**
+ * Attempt history as an aligned readout. The final attempt of an exhausted
+ * delivery says so — it never claims another attempt is scheduled.
+ */
+function AttemptTable({ d }: { d: Delivery }) {
+  const exhausted = d.status === "failed";
+  return (
+    <div className="overflow-hidden rounded-sm border border-line">
+      <div className="grid grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] gap-x-2 border-b border-line bg-subtle/70 px-2.5 py-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3">
+        <span>#</span>
+        <span>time</span>
+        <span>code</span>
+        <span>outcome</span>
+      </div>
+      <ul>
+        {d.attempts.map((a, i) => (
+          <AttemptRow
+            key={a.id}
+            attempt={a}
+            isFinal={exhausted && i === d.attempts.length - 1}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function AttemptRow({ attempt, isFinal }: { attempt: Attempt; isFinal: boolean }) {
   const meta = outcomeMeta(attempt.outcome, attempt.statusCode);
   return (
-    <li className="flex items-baseline gap-2.5 text-xs">
-      <span className="w-5 shrink-0 font-mono text-ink-3">#{attempt.attemptNumber}</span>
-      <span className="w-16 shrink-0 font-mono text-ink-3">
+    <li className="grid grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] items-baseline gap-x-2 border-b border-line px-2.5 py-1.5 text-xs last:border-0 hover:bg-subtle/50">
+      <span className="font-mono text-ink-3 tnum">{attempt.attemptNumber}</span>
+      <span className="font-mono text-ink-3">
         {attempt.startedAt ? clockTime(attempt.startedAt) : "—"}
       </span>
       <span
         className={cn(
-          "w-14 shrink-0 font-mono font-medium",
+          "font-mono font-medium",
           meta.tone === "ok"
             ? "text-ok"
             : meta.tone === "danger"
@@ -153,13 +183,22 @@ function AttemptRow({ attempt }: { attempt: Attempt }) {
       >
         {meta.code}
       </span>
-      <span className="w-14 shrink-0 font-mono text-ink-3 tnum">
-        {attempt.latencyMs != null ? `${attempt.latencyMs}ms` : "—"}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-ink-2" title={meta.reason}>
-        {meta.reason === "Delivered"
-          ? "delivered"
-          : meta.reason}
+      <span className="flex min-w-0 items-baseline justify-between gap-2">
+        <span
+          className={cn("min-w-0 truncate", isFinal ? "font-medium text-danger" : "text-ink-2")}
+          title={isFinal ? "Retries exhausted — attempt limit reached" : meta.reason}
+        >
+          {isFinal
+            ? "Retries exhausted"
+            : attempt.outcome === "success"
+              ? "delivered"
+              : meta.reason}
+        </span>
+        {attempt.latencyMs != null && (
+          <span className="shrink-0 font-mono text-ink-3 tnum">
+            {attempt.latencyMs}ms
+          </span>
+        )}
       </span>
     </li>
   );
@@ -170,20 +209,24 @@ function DeliveryBlock({ d }: { d: Delivery }) {
   return (
     <div className="rounded-md border border-line bg-surface p-3.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-sm font-medium text-ink">{d.destinationName}</span>
+        <span className="text-sm font-semibold text-ink">{d.destinationName}</span>
         <StatusChip tone={meta.tone} label={meta.label} pulse={meta.pulse} />
-        <span className="ml-auto flex items-center gap-1">
-          <span className="font-mono text-2xs text-ink-3">{d.id}</span>
-          <CopyButton value={d.id} title="Copy delivery id — stable across retries" />
+        <span className="ml-auto text-2xs text-ink-3 tnum">
+          {d.status === "failed"
+            ? `${d.attemptCount} of ${d.maxAttempts} — limit reached`
+            : `attempt ${d.attemptCount} of ${d.maxAttempts}`}
         </span>
       </div>
+      <p className="mt-1.5 flex items-center gap-1.5">
+        <span className="font-mono text-2xs text-ink-3">{d.id}</span>
+        <span className="text-2xs text-ink-3">— stable across retries</span>
+        <CopyButton value={d.id} title="Copy delivery id" />
+      </p>
 
       {d.attempts.length > 0 && (
-        <ul className="mt-3 space-y-1.5">
-          {d.attempts.map((a) => (
-            <AttemptRow key={a.id} attempt={a} />
-          ))}
-        </ul>
+        <div className="mt-3">
+          <AttemptTable d={d} />
+        </div>
       )}
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -199,12 +242,12 @@ function DeliveryBlock({ d }: { d: Delivery }) {
           )}
           {d.status === "in_flight" && "Attempt in progress…"}
           {d.status === "delivered" &&
-            d.attemptCount > 1 &&
-            `Delivered on attempt ${d.attemptCount}`}
-          {d.status === "delivered" && d.attemptCount === 1 && "Delivered on first attempt"}
+            (d.attemptCount === 1
+              ? "Delivered on first attempt"
+              : `Delivered on attempt ${d.attemptCount}`)}
           {d.status === "failed" && (
             <span className="text-danger">
-              Retries exhausted after {d.attemptCount} attempts
+              Terminal — will not retry until replayed
             </span>
           )}
           {d.status === "pending" && "Queued for delivery"}
@@ -214,9 +257,9 @@ function DeliveryBlock({ d }: { d: Delivery }) {
             size="sm"
             variant="primary"
             disabled
-            title="Individual replay connects to the live pipeline in Milestone 4"
+            title="Replays this delivery — wired to the live pipeline in Milestone 4"
           >
-            Replay
+            Replay delivery
           </Button>
         )}
       </div>
@@ -253,7 +296,7 @@ function ArrivalBlock({ ev }: { ev: WebhookEvent }) {
       {rows.map((r) => (
         <div key={r.k} className="col-span-full grid grid-cols-subgrid">
           <dt className="text-xs text-ink-3">{r.k}</dt>
-          <dd className="min-w-0 truncate text-ink">{r.v}</dd>
+          <dd className="min-w-0 break-words text-ink">{r.v}</dd>
         </div>
       ))}
     </dl>
@@ -267,12 +310,12 @@ function PayloadBlock({ ev }: { ev: WebhookEvent }) {
   const truncated = text.length > LIMIT && !expanded;
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <span className="text-2xs font-medium uppercase tracking-widest text-ink-3">
+    <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
           Payload
-        </span>
-        <span className="flex items-center gap-2 text-xs text-ink-3">
+        </h3>
+        <span className="flex items-center gap-2 text-xs text-ink-3 tnum">
           {formatBytes(ev.payloadBytes)}
           <CopyButton value={text} label="Copy JSON" title="Copy formatted payload" />
         </span>
@@ -296,7 +339,7 @@ function PayloadBlock({ ev }: { ev: WebhookEvent }) {
 
 function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) {
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {onBack && (
         <button
           type="button"
@@ -310,8 +353,10 @@ function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) 
 
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="font-mono text-base font-semibold text-ink">{ev.type}</h2>
-          <CopyButton value={ev.id} label={ev.id} />
+          <h2 className="font-mono text-base font-semibold tracking-tight text-ink break-all">
+            {ev.type}
+          </h2>
+          <CopyButton value={ev.id} label={ev.id} title="Copy event id" />
         </div>
         <ArrivalBlock ev={ev} />
       </div>
@@ -331,7 +376,7 @@ function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) 
 }
 
 export function EventsPage() {
-  const { events, destinations } = useFixtures();
+  const { events, destinations, scenario } = useFixtures();
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState("");
@@ -396,6 +441,24 @@ export function EventsPage() {
       ? destinations.find((d) => d.id === destFilter)?.name
       : null;
 
+  if (scenario === "loading") {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Events" subtitle="Loading events…" />
+        <Skeleton className="h-8 w-full max-w-md" />
+        <EventListSkeleton />
+      </div>
+    );
+  }
+  if (scenario === "error") {
+    return (
+      <div className="space-y-5">
+        <PageHeader title="Events" subtitle="Event explorer" />
+        <ErrorState resource="events" />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -430,7 +493,7 @@ export function EventsPage() {
               setSearchParams(next, { replace: true });
             }}
             aria-label="Filter by delivery state"
-            className="sm:w-36"
+            className="flex-1 sm:w-36"
           >
             {STATUS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
@@ -448,7 +511,7 @@ export function EventsPage() {
               setSearchParams(next, { replace: true });
             }}
             aria-label="Filter by destination"
-            className="sm:w-44"
+            className="flex-1 sm:w-44"
           >
             <option value="all">All destinations</option>
             {destinations.map((d) => (
@@ -484,6 +547,10 @@ export function EventsPage() {
                   >
                     Clear filters
                   </Button>
+                ) : events.length === 0 ? (
+                  <Link to="/playground" className={buttonClass("primary", "sm")}>
+                    Send sample events
+                  </Link>
                 ) : undefined
               }
             />

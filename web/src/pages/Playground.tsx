@@ -16,15 +16,15 @@ const EVENT_TYPES = [
   "large payload (~120 KB)",
 ];
 
-const M4_NOTE =
-  "The playground exercises the real ingestion and delivery pipeline, wired in Milestone 4.";
+const NOT_WIRED_NOTE =
+  "Fixture preview — nothing was sent. When the pipeline connects (Milestone 4), each send posts to the real ingestion endpoint and links to its deliveries and attempt outcomes here.";
 
 function SimulatorCard({ sim }: { sim: Simulator }) {
   const mode =
     sim.mode === "failing" && !sim.recovered
       ? { tone: "danger" as const, label: "Failing" }
       : sim.mode === "slow"
-        ? { tone: "warn" as const, label: "Slow" }
+        ? { tone: "warn" as const, label: "Slow — 8s" }
         : { tone: "ok" as const, label: "Responding" };
 
   return (
@@ -32,27 +32,21 @@ function SimulatorCard({ sim }: { sim: Simulator }) {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <span className="font-mono text-sm font-medium text-ink">{sim.name}</span>
         <StatusChip tone={mode.tone} label={mode.label} />
-        <span className="ml-auto text-xs text-ink-3 tnum">
-          {sim.requestsReceived.toLocaleString()} received
-        </span>
       </div>
       <p className="mt-1.5 text-sm text-ink-2">{sim.description}</p>
-      <p className="mt-1 font-mono text-2xs text-ink-3">
-        {sim.lastResponse}
-      </p>
-      <div className="mt-3 flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2">
+      <div className="mt-3 flex min-w-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-2" title={sim.url}>
           {sim.url}
         </span>
         <CopyButton value={sim.url} title="Copy simulator URL" />
       </div>
 
       {sim.id !== "sim_ok" && (
-        <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <span className="text-xs text-ink-2">
             {sim.id === "sim_fail"
-              ? "Recover this destination to drain its queued deliveries"
-              : "Respond after 8s (longer than the 5s delivery timeout)"}
+              ? "Flip to Recovered — queued deliveries drain on their retry schedule"
+              : "Slow responses trigger the 5s delivery timeout"}
           </span>
           <Switch
             label={sim.id === "sim_fail" ? "Recover sim-fail" : "Enable slow responses"}
@@ -72,28 +66,35 @@ export function PlaygroundPage() {
     "sim_ok",
     "sim_fail",
   ]);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   const toggleSim = (id: string) =>
     setSelectedSims((prev) =>
       prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id],
     );
 
+  const send = (count: number) => {
+    setFeedback(
+      `Send ${count === 1 ? "1 event" : `${count} events`}: ${NOT_WIRED_NOTE}`,
+    );
+  };
+
   return (
-    <div className="space-y-7">
+    <div className="space-y-8">
       <PageHeader
         title="Playground"
-        subtitle="Synthetic events and simulated destinations — exercising the same pipeline providers use. Clearly labeled as demo data."
+        subtitle="A reliability test bench — synthetic events through the real pipeline, against simulated destinations. Clearly labeled demo data."
       />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-        <section className="min-w-0 space-y-4" aria-label="Send events">
+        <section className="min-w-0 space-y-4" aria-label="Send test events">
           <h2 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
-            Send events
+            Send test events
           </h2>
 
           <div className="rounded-md border border-line bg-surface p-4">
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs text-ink-2">
+              <span className="min-w-0 truncate font-mono text-xs text-ink-2">
                 POST /ingest/ep_demo_token
               </span>
               <CopyButton
@@ -102,7 +103,8 @@ export function PlaygroundPage() {
               />
             </div>
             <p className="mt-1.5 text-xs text-ink-3">
-              The demo ingestion endpoint — providers POST here.
+              The demo ingestion endpoint — providers POST here, and undropped
+              stores every event before acknowledging it.
             </p>
           </div>
 
@@ -132,7 +134,7 @@ export function PlaygroundPage() {
                   <label
                     key={sim.id}
                     className={cn(
-                      "flex cursor-pointer items-center gap-2.5 rounded-sm border px-3 py-2 transition-colors duration-100",
+                      "flex cursor-pointer items-start gap-2.5 rounded-sm border px-3 py-2 transition-colors duration-100",
                       checked
                         ? "border-accent bg-accent-soft"
                         : "border-line-strong bg-surface hover:border-ink-3",
@@ -142,12 +144,16 @@ export function PlaygroundPage() {
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleSim(sim.id)}
-                      className="h-3.5 w-3.5"
+                      className="mt-0.5 h-3.5 w-3.5"
                       style={{ accentColor: "var(--color-accent)" }}
                     />
-                    <span className="font-mono text-sm text-ink">{sim.name}</span>
-                    <span className="min-w-0 truncate text-xs text-ink-3">
-                      {sim.description}
+                    <span className="min-w-0">
+                      <span className="block font-mono text-sm text-ink">
+                        {sim.name}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-ink-3">
+                        {sim.description}
+                      </span>
                     </span>
                   </label>
                 );
@@ -155,24 +161,34 @@ export function PlaygroundPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2.5">
-            <Button variant="primary" disabled title={M4_NOTE}>
-              Send 1 event
-            </Button>
-            <Button variant="secondary" disabled title={M4_NOTE}>
-              Send 100 events
-            </Button>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap gap-2.5">
+              <Button variant="primary" onClick={() => send(1)}>
+                Send 1 event
+              </Button>
+              <Button variant="secondary" onClick={() => send(100)}>
+                Send 100 events
+              </Button>
+            </div>
+            {feedback && (
+              <p
+                role="status"
+                className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs leading-relaxed text-ink-2"
+              >
+                {feedback}
+              </p>
+            )}
+            <p className="text-xs text-ink-3">
+              A 100-event batch arrives over roughly five seconds and must be
+              durably recorded within ten — the same durability test the test
+              suite runs against the real pipeline.
+            </p>
           </div>
-          <p className="text-xs text-ink-3">
-            A 100-event batch arrives over roughly five seconds and must be
-            durably recorded within ten — the same durability test the test
-            suite runs against the real pipeline.
-          </p>
         </section>
 
-        <section className="min-w-0 space-y-4" aria-label="Simulated destinations">
+        <section className="min-w-0 space-y-4" aria-label="Test environment">
           <h2 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
-            Simulated destinations
+            Test environment — simulated destinations
           </h2>
           {simulators.map((sim) => (
             <SimulatorCard key={sim.id} sim={sim} />

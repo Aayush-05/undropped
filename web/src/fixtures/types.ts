@@ -56,6 +56,14 @@ export interface WebhookEvent {
 
 export type IncidentStatus = "recovering" | "needs_intervention" | "resolved";
 
+export interface IncidentCounts {
+  events: number;
+  deliveries: number;
+  delivered: number;
+  awaitingRetry: number;
+  failed: number;
+}
+
 export interface Incident {
   id: string;
   destinationId: string;
@@ -63,19 +71,14 @@ export interface Incident {
   status: IncidentStatus;
   openedAt: string;
   closedAt?: string;
-  counts: {
-    events: number;
-    deliveries: number;
-    delivered: number;
-    awaitingRetry: number;
-    failed: number;
-  };
+  counts: IncidentCounts;
   lastFailure?: { at: string; reason: string };
   lastSuccessAt?: string;
 }
 
 export type DestinationHealth =
   | "healthy"
+  | "degraded"
   | "failing"
   | "paused"
   | "idle";
@@ -91,7 +94,12 @@ export interface Destination {
   health: DestinationHealth;
   lastDeliveryAt?: string;
   lastFailure?: { at: string; reason: string };
-  counts24h: { delivered: number; awaitingRetry: number; failed: number };
+  counts24h: {
+    delivered: number;
+    inFlight: number;
+    awaitingRetry: number;
+    failed: number;
+  };
 }
 
 export type SimulatorMode = "ok" | "failing" | "slow";
@@ -103,8 +111,6 @@ export interface Simulator {
   description: string;
   mode: SimulatorMode;
   recovered: boolean;
-  requestsReceived: number;
-  lastResponse?: string;
 }
 
-export type Scenario = "active" | "healthy" | "empty";
+export type Scenario = "active" | "healthy" | "empty" | "loading" | "error";
