@@ -43,7 +43,20 @@ implemented before then.
   self-hosted-only capability behind full SSRF guards (private/link-local
   ranges blocked at resolution time, redirects not followed, size caps,
   per-IP ingest rate limits, demo access code for the dashboard). *Proposed.*
-- **D8 — 2026-12-23 — Deployment target: pending owner approval.** No free
-  tier in 2026 runs a long-lived worker + persistent Postgres (verified,
-  docs/RESEARCH.md §7). Railway Hobby (~$5–10/mo, web + worker + Postgres in
-  one private-network project) recommended. *Pending decision.*
+- **D8 — 2026-12-23 — Deployment: free-tier serverless primary, Railway as
+  documented fallback.** Owner's rule: prefer free if acceptance criteria
+  hold without compromising reliability; assignment needs a live URL for
+  14 days. Verified limits (docs/RESEARCH-HOSTING.md §2): Vercel Hobby
+  (300s Fluid functions), Supabase Free (500 MB Postgres, 7-day pause
+  policy), QStash Free (1,000 wake-ups/day, signed callbacks, 7-day
+  delays, recurring schedules). Trigger.dev and Vercel Queues evaluated
+  and not chosen (coupling / beta churn). *Decided.*
+- **D9 — 2026-12-23 — Transport-agnostic delivery engine.** A single
+  `runSweep()` core (claim due deliveries, execute with per-destination
+  fairness, record attempts, schedule next wake-up) with two drivers: the
+  standalone worker process (local dev, tests, self-host, Railway
+  fallback) and the QStash-callback function (production). Postgres is
+  the only source of truth in both. *Decided.*
+- **D10 — 2026-12-23 — QStash is a wake-up bell, never the delivery
+  engine.** The product's own delivery, retry, and attempt logic is ours;
+  we do not delegate to an existing webhook platform. *Decided.*

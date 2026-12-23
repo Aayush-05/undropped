@@ -29,3 +29,25 @@ verified against cited sources; [H] hypotheses are explicitly labeled.
 **Prompt 004 (AI-initiated, synthesis).** Synthesize research into a product
 concept, IA, architecture, and visual direction; present for approval with
 open decisions. → Milestone 1 review presented to the owner.
+
+**Prompt 005 (human).** Before committing to paid hosting, evaluate a
+free-tier architecture: Vercel + Supabase PostgreSQL + Trigger.dev or
+Upstash QStash for durable asynchronous execution; an always-on worker is an
+implementation choice, not a requirement; verify current official free-tier
+limits, retry scheduling, concurrency, timeouts, durability, cold starts,
+and the 100-event burst test; build the core reliability logic ourselves
+rather than delegating to an existing webhook platform; compare against
+Railway on reliability, complexity, cost, deployment effort; prefer free if
+all acceptance criteria are met without compromising reliability, otherwise
+Railway Hobby; local-only submission is not acceptable (the assignment
+requires a live URL for 14 days).
+
+**Prompt 006 (AI-initiated, research).** Directed verification of Vercel
+Hobby limits (Fluid 300s functions, daily-only cron, 4 active CPU-hrs/mo),
+Supabase Free pause policy (7-day activity heuristic, not contractual),
+QStash Free (1,000 messages/day, signed callbacks, notBefore delays,
+schedules), Trigger.dev Free ($5 credits, 20 concurrent runs, 1-day logs,
+reported credit lock + Nov 2026 security incident), and Vercel Queues
+public beta (1M ops/mo, experimentalTriggers, no native schedules).
+→ Decision: Vercel + Supabase + QStash primary, Railway zero-code-change
+fallback, transport-agnostic `runSweep()` engine (D8–D10).
