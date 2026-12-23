@@ -119,7 +119,7 @@ function FixturePreviewBlock() {
         ))}
       </div>
       <p className="mt-2 text-2xs leading-relaxed text-ink-3">
-        Sample data for design preview only — never presented as real
+        Sample data for design preview only · never presented as real
         operational data.
       </p>
     </div>

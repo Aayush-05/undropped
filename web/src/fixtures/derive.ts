@@ -5,7 +5,7 @@ import type {
 } from "./types";
 
 /*
- * Every displayed metric is derived from the shared event dataset —
+ * Every displayed metric is derived from the shared event dataset ·
  * destination stats, incident counts and overview totals can never
  * disagree with each other.
  */
@@ -175,7 +175,7 @@ export function stateTotals(events: WebhookEvent[]): StateTotals {
   return t;
 }
 
-/** Healthy preview: every failure resolved — the same dataset, transformed,
+/** Healthy preview: every failure resolved · the same dataset, transformed,
  *  so derived counts stay consistent. */
 export function healthyEvents(events: WebhookEvent[]): WebhookEvent[] {
   return events.map((ev) => ({

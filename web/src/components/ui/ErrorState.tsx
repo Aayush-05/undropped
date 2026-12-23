@@ -2,7 +2,7 @@ import { RotateCcw, TriangleAlert } from "lucide-react";
 import { Button } from "./Button";
 
 /**
- * Designed error state — the fixture "Error" preview scenario shows it.
+ * Designed error state · the fixture "Error" preview scenario shows it.
  * The copy states what happened and what happens next, without theater.
  */
 export function ErrorState({ resource }: { resource: string }) {
@@ -24,7 +24,7 @@ export function ErrorState({ resource }: { resource: string }) {
         variant="secondary"
         className="mt-4"
         disabled
-        title="Retries the live API — wired in Milestone 4"
+        title="Retries the live API · wired in Milestone 4"
       >
         <RotateCcw className="h-3.5 w-3.5" />
         Retry

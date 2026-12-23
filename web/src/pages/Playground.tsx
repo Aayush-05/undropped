@@ -37,7 +37,7 @@ function SimulatorCard({
   const mode = failing
     ? { tone: "danger" as const, label: "Failing" }
     : sim.mode === "slow"
-      ? { tone: "warn" as const, label: "Slow — 8s" }
+      ? { tone: "warn" as const, label: "Slow · 8s" }
       : { tone: "ok" as const, label: "Responding" };
 
   return (
@@ -63,7 +63,7 @@ function SimulatorCard({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <span className="text-xs text-ink-2">
             {sim.id === "sim-fail"
-              ? "Flip to Recovered — queued deliveries drain on their retry schedule"
+              ? "Flip to Recovered · queued deliveries drain on their retry schedule"
               : "Slow responses trigger the 5s delivery timeout"}
           </span>
           <Switch
@@ -102,7 +102,7 @@ export function PlaygroundPage() {
       const r = await playgroundSend(count);
       setFeedback({
         ok: true,
-        text: `Sent ${r.sent} ${r.sent === 1 ? "event" : "events"} — ${r.deliveries} deliveries created through the real pipeline.`,
+        text: `Sent ${r.sent} ${r.sent === 1 ? "event" : "events"} · ${r.deliveries} deliveries created through the real pipeline.`,
         link: true,
       });
       await refresh();
@@ -132,7 +132,7 @@ export function PlaygroundPage() {
     <div className="space-y-8">
       <PageHeader
         title="Playground"
-        subtitle="A reliability test bench — synthetic events through the same ingestion, storage, scheduling and delivery engine providers use."
+        subtitle="A reliability test bench · synthetic events through the same ingestion, storage, scheduling and delivery engine providers use."
       />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
@@ -149,7 +149,7 @@ export function PlaygroundPage() {
               <CopyButton value="POST /ingest/ep_demo_token" title="Copy ingestion path" />
             </div>
             <p className="mt-1.5 text-xs text-ink-3">
-              The demo ingestion endpoint — providers POST here, and undropped
+              The demo ingestion endpoint · providers POST here, and undropped
               stores every event before acknowledging it.
             </p>
           </div>
@@ -206,7 +206,7 @@ export function PlaygroundPage() {
               </div>
             )}
             <p className="text-xs text-ink-3">
-              A 100-event batch must be durably recorded within ten seconds —
+              A 100-event batch must be durably recorded within ten seconds ·
               the same durability test the test suite runs against the real
               pipeline.
             </p>
@@ -215,7 +215,7 @@ export function PlaygroundPage() {
 
         <section className="min-w-0 space-y-4" aria-label="Test environment">
           <h2 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
-            Test environment — simulated destinations
+            Test environment · simulated destinations
           </h2>
           {loading && !data ? (
             <SectionSkeleton />
@@ -233,7 +233,7 @@ export function PlaygroundPage() {
               ))}
               <p className="text-xs text-ink-3">
                 Simulators run inside undropped and their state lives in the
-                database — every delivery is a real HTTP request through the
+                database · every delivery is a real HTTP request through the
                 delivery engine, with real failures, timeouts and recovery.
               </p>
             </>
@@ -247,9 +247,9 @@ export function PlaygroundPage() {
         </h2>
         <ol className="mt-3 space-y-2 text-sm text-ink-2">
           {[
-            "Send 100 events — sim-fail fails and backs off automatically while sim-ok and sim-slow keep flowing.",
+            "Send 100 events · sim-fail fails and backs off automatically while sim-ok and sim-slow keep flowing.",
             "Open Incidents: the failures are grouped into one episode, not 100 rows to triage.",
-            "Flip sim-fail to Recovered — queued deliveries drain on their retry schedule. If any exhausted first, replay them from the incident.",
+            "Flip sim-fail to Recovered · queued deliveries drain on their retry schedule. If any exhausted first, replay them from the incident.",
           ].map((step, i) => (
             <li key={i} className="flex gap-3">
               <span className="font-mono text-xs text-ink-3 tnum">{i + 1}.</span>

@@ -58,7 +58,7 @@ function StatusHeadline({
           </h2>
         </div>
         <p className="text-sm text-ink-2">
-          {failed} deliveries exhausted all retries —{" "}
+          {failed} deliveries exhausted all retries ·{" "}
           <span className="font-medium text-danger">
             automatic recovery has stopped for them.
           </span>{" "}
@@ -79,7 +79,7 @@ function StatusHeadline({
           </h2>
         </div>
         <p className="text-sm text-ink-2">
-          Automatic retries are succeeding —{" "}
+          Automatic retries are succeeding ·{" "}
           <span className="font-medium text-ink">no action needed right now.</span>{" "}
           {latestEventAt && `Last event received ${timeAgo(latestEventAt)} ago.`}
         </p>
@@ -105,7 +105,7 @@ function StatusHeadline({
   );
 }
 
-/** Compact incident card with recovery progress — the actionable summary. */
+/** Compact incident card with recovery progress · the actionable summary. */
 function IncidentCard({ inc }: { inc: Incident }) {
   const meta = incidentMeta(inc.status);
   const c = inc.counts;
@@ -167,7 +167,7 @@ function IncidentCard({ inc }: { inc: Incident }) {
         {c.events} events affected
         {inc.lastFailure && (
           <>
-            {" "}· last failure {timeAgo(inc.lastFailure.at)} ago — {inc.lastFailure.reason}
+            {" "}· last failure {timeAgo(inc.lastFailure.at)} ago · {inc.lastFailure.reason}
           </>
         )}
       </p>
@@ -286,7 +286,7 @@ export function OverviewPage() {
         actions={
           stale ? (
             <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-              Last known state — retry
+              Last known state · retry
             </Button>
           ) : undefined
         }
@@ -294,7 +294,7 @@ export function OverviewPage() {
 
       {stale && (
         <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
-          Can’t reach the server right now — showing the last known state.
+          Can’t reach the server right now · showing the last known state.
           Accepted events remain stored and delivery attempts continue in the
           worker.
         </p>

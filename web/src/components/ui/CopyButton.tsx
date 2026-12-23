@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { cn } from "../../lib/cn";
 
 /**
- * Clipboard copy with inline confirmation — no toast theater, the label
+ * Clipboard copy with inline confirmation · no toast theater, the label
  * itself confirms what happened.
  */
 export function CopyButton({

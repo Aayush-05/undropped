@@ -36,7 +36,7 @@ interface FixtureStore {
 /**
  * Preview scenarios exist so the design review can see active, healthy,
  * empty, loading and error states. Loading and error render designed
- * states — they never fabricate data.
+ * states · they never fabricate data.
  */
 const FixtureContext = createContext<FixtureStore | null>(null);
 
@@ -45,7 +45,7 @@ export function FixtureProvider({ children }: { children: ReactNode }) {
 
   const store = useMemo<FixtureStore>(() => {
     // Loading and error previews render designed states over the active
-    // dataset — the requested scenario label is preserved so pages can
+    // dataset · the requested scenario label is preserved so pages can
     // branch on it.
     if (scenario === "loading" || scenario === "error") {
       return { ...build("active", setScenario), scenario, setScenario };

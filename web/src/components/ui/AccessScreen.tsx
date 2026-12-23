@@ -25,7 +25,7 @@ export function AccessScreen({ onAccess }: { onAccess: () => Promise<void> }) {
       setError(
         err instanceof ApiError && err.status === 401
           ? "Incorrect access code."
-          : "Could not reach the server — try again.",
+          : "Could not reach the server · try again.",
       );
     } finally {
       setBusy(false);

@@ -7,16 +7,16 @@ import type {
 } from "./types";
 
 /*
- * FIXTURE DATA — sample content for design review only, labeled as such on
+ * FIXTURE DATA · sample content for design review only, labeled as such on
  * every screen. One coherent timeline; destination stats, incident counts
  * and overview totals are all DERIVED from these events (see derive.ts),
  * never hardcoded side-by-side with them.
  *
  * The story, all times relative to page load:
  *
- *   alert-relay    failing for 39m — older deliveries exhausted (need
+ *   alert-relay    failing for 39m · older deliveries exhausted (need
  *                  replay), the newest three are still retrying
- *   orders-service intermittent 504s since 14m — one delivery recovered
+ *   orders-service intermittent 504s since 14m · one delivery recovered
  *                  automatically, one is still retrying, none exhausted
  *   analytics      brief outage ~3h ago, fully recovered (resolved
  *                  incident); currently healthy, one delivery in flight
@@ -320,7 +320,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
         },
       ], { lastError: undefined }),
       dlv("d3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(4 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
+        lastError: "Retries exhausted · 503 Service unavailable",
       }),
     ],
   },
@@ -380,7 +380,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
       ]),
       ok("f2", ANALYTICS.id, ANALYTICS.name, 14 * 60, 458),
       dlv("f3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(14 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
+        lastError: "Retries exhausted · 503 Service unavailable",
       }),
     ],
   },
@@ -431,7 +431,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
       ok("i1", ORDERS.id, ORDERS.name, 39 * 60, 92),
       ok("i2", ANALYTICS.id, ANALYTICS.name, 39 * 60, 130),
       dlv("i3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(39 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
+        lastError: "Retries exhausted · 503 Service unavailable",
       }),
     ],
   },
@@ -453,14 +453,14 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("j1", ORDERS.id, ORDERS.name, 45 * 60, 88),
       ok("j2", ANALYTICS.id, ANALYTICS.name, 45 * 60, 143),
-      // alert-relay filters on payment_intent./charge./refund. — checkout
+      // alert-relay filters on payment_intent./charge./refund. · checkout
       // events do not fan out to it (no delivery row at all).
     ],
   },
   ...resolvedWindow,
 ] as WebhookEvent[]).sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
 
-/** Incident episode definitions — counts are derived from FIXTURE_EVENTS. */
+/** Incident episode definitions · counts are derived from FIXTURE_EVENTS. */
 export const INCIDENT_DEFS: Array<{
   id: string;
   destinationId: string;
@@ -544,7 +544,7 @@ export const FIXTURE_SIMULATORS: Simulator[] = [
     id: "sim_slow",
     name: "sim-slow",
     url: "https://undropped.demo/simulators/sim-slow",
-    description: "Responds after 8s — longer than the 5s delivery timeout.",
+    description: "Responds after 8s · longer than the 5s delivery timeout.",
     mode: "slow",
     recovered: true,
   },

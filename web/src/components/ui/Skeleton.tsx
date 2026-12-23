@@ -1,6 +1,6 @@
 import { cn } from "../../lib/cn";
 
-/** Designed loading states — previewable via the fixture scenario switch. */
+/** Designed loading states · previewable via the fixture scenario switch. */
 export function Skeleton({ className }: { className?: string }) {
   return (
     <div

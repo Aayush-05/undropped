@@ -115,7 +115,7 @@ function AddDestinationDialog({
         </label>
         <label className="block">
           <span className="text-xs font-medium text-ink-2">
-            Event filter — comma-separated type prefixes, empty for all events
+            Event filter · comma-separated type prefixes, empty for all events
           </span>
           <Input
             value={draft.eventFilter ?? ""}
@@ -217,7 +217,7 @@ export function DestinationsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Destinations"
-        subtitle="Each accepted event fans out to every active destination independently — one slow or failing destination never blocks the others."
+        subtitle="Each accepted event fans out to every active destination independently · one slow or failing destination never blocks the others."
         actions={
           <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
             <Plus className="h-3.5 w-3.5" />
@@ -228,7 +228,7 @@ export function DestinationsPage() {
 
       {stale && (
         <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
-          Can’t reach the server right now — showing the last known state.
+          Can’t reach the server right now · showing the last known state.
         </p>
       )}
       {actionError && (
@@ -295,7 +295,7 @@ export function DestinationsPage() {
                       </>
                     ) : (
                       <span className="text-ink-3">
-                        previous failure {timeAgo(d.lastFailure.at)} ago — recovered
+                        previous failure {timeAgo(d.lastFailure.at)} ago · recovered
                       </span>
                     )}
                   </p>
@@ -336,8 +336,8 @@ export function DestinationsPage() {
                         {d.paused ? "Resume" : "Pause"}
                         <span className="mt-0.5 block text-2xs font-normal text-ink-3">
                           {d.paused
-                            ? "Drains the queue — new and held deliveries resume flowing"
-                            : "Holds its deliveries as pending — nothing is discarded"}
+                            ? "Drains the queue · new and held deliveries resume flowing"
+                            : "Holds its deliveries as pending · nothing is discarded"}
                         </span>
                       </span>
                     </RowMenuItem>

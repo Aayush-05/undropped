@@ -28,7 +28,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     body = text ? (JSON.parse(text) as { error?: string }) : null;
   } catch {
-    // Non-JSON body — fall through to the status message.
+    // Non-JSON body · fall through to the status message.
   }
   if (!res.ok) {
     throw new ApiError(

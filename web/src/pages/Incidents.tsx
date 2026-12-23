@@ -107,7 +107,7 @@ function IncidentBlock({
         <p className="text-sm leading-relaxed text-ink-2">
           {inc.status === "needs_intervention" ? (
             <>
-              Each of these {c.failed} deliveries exhausted its retry budget —
+              Each of these {c.failed} deliveries exhausted its retry budget ·
               undropped will not send them again until you replay them.
               <span className="text-danger"> Automatic recovery has stopped for
               them.</span>
@@ -117,7 +117,7 @@ function IncidentBlock({
               {inc.destinationName} failed intermittently and is back within its
               retry budget.{" "}
               <span className="font-medium text-ink">
-                Recovery is automatic — deliveries that are already succeeding
+                Recovery is automatic · deliveries that are already succeeding
                 are never replayed.
               </span>
             </>
@@ -128,7 +128,7 @@ function IncidentBlock({
 
         {inc.lastFailure && (
           <p className="text-xs text-ink-3">
-            Last failure {timeAgo(inc.lastFailure.at)} ago — {inc.lastFailure.reason}
+            Last failure {timeAgo(inc.lastFailure.at)} ago · {inc.lastFailure.reason}
             {inc.lastSuccessAt &&
               ` · last success ${timeAgo(inc.lastSuccessAt)} ago`}
           </p>
@@ -142,7 +142,7 @@ function IncidentBlock({
               </Button>
             ) : (
               <span className="text-xs font-medium text-ok">
-                Nothing to replay — automatic recovery is handling the backlog
+                Nothing to replay · automatic recovery is handling the backlog
               </span>
             )}
             <Link
@@ -153,7 +153,7 @@ function IncidentBlock({
             </Link>
           </div>
           <p className="text-xs text-ink-3">
-            Replay is scoped to this episode — only its failed deliveries are
+            Replay is scoped to this episode · only its failed deliveries are
             re-sent, as a fresh retry cycle. Deliveries may arrive more than
             once, so destinations should deduplicate by delivery id.
           </p>
@@ -238,7 +238,7 @@ export function IncidentsPage() {
         title="Incidents"
         subtitle={
           active.length > 0
-            ? "Failures grouped by destination episode — one problem, not a hundred rows."
+            ? "Failures grouped by destination episode · one problem, not a hundred rows."
             : resolved.length > 0
               ? "No open incidents. Resolved episodes stay visible below."
               : "When a destination starts failing, its deliveries group here automatically."
@@ -246,7 +246,7 @@ export function IncidentsPage() {
         actions={
           stale ? (
             <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-              Last known state — retry
+              Last known state · retry
             </Button>
           ) : undefined
         }
@@ -277,7 +277,7 @@ export function IncidentsPage() {
         <EmptyState
           icon={<CheckCircle2 />}
           headline="Nothing needs intervention"
-          detail="No open episodes. When a destination degrades, undropped groups every affected delivery here with its own recovery progress — resolved episodes below are history, not a live problem."
+          detail="No open episodes. When a destination degrades, undropped groups every affected delivery here with its own recovery progress · resolved episodes below are history, not a live problem."
         />
       ) : (
         <EmptyState
@@ -289,7 +289,7 @@ export function IncidentsPage() {
 
       {resolved.length > 0 && (
         <section aria-label="Resolved incidents">
-          <SectionLabel>Resolved — history preserved</SectionLabel>
+          <SectionLabel>Resolved · history preserved</SectionLabel>
           <div className="rounded-md border border-line bg-surface">
             {resolved.map((inc) => (
               <ResolvedRow key={inc.id} inc={inc} />
@@ -306,7 +306,7 @@ export function IncidentsPage() {
         title="Replay failed deliveries?"
         description={
           target
-            ? `Exactly ${target.counts.failed} failed deliveries to ${target.destinationName} will be re-sent as a new retry cycle. Deliveries already delivered or currently succeeding are not touched. Deliveries may arrive more than once — destinations should deduplicate by delivery id.`
+            ? `Exactly ${target.counts.failed} failed deliveries to ${target.destinationName} will be re-sent as a new retry cycle. Deliveries already delivered or currently succeeding are not touched. Deliveries may arrive more than once · destinations should deduplicate by delivery id.`
             : ""
         }
         footer={

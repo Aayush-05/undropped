@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./client.js";
 
 /**
- * Live data synchronization — deliberately boring, per the master prompt:
+ * Live data synchronization · deliberately boring, per the master prompt:
  * visibility-aware polling with no overlapping requests. Failed polls
  * keep the last known data and mark it stale rather than flashing an
  * error over a working screen; success clears the flag.

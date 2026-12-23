@@ -31,7 +31,7 @@ export function absoluteTime(iso: string): string {
   return `${date}, ${clockTime(iso)} UTC`;
 }
 
-/** "in ~20s" / "in ~3m" — coarse, honest (backoff includes jitter) */
+/** "in ~20s" / "in ~3m" · coarse, honest (backoff includes jitter) */
 export function inAbout(msFromNow: number): string {
   const s = Math.max(0, Math.round(msFromNow / 1000));
   if (s < 60) return `~${s}s`;

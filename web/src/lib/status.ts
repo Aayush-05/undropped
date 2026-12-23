@@ -15,7 +15,7 @@ export function deliveryMeta(status: DeliveryStatus): Meta {
     case "awaiting_retry":
       return { tone: "warn", label: "Awaiting retry" };
     case "failed":
-      return { tone: "danger", label: "Failed — needs replay" };
+      return { tone: "danger", label: "Failed · needs replay" };
     case "in_flight":
       return { tone: "neutral", label: "In flight", pulse: true };
     case "pending":
@@ -39,7 +39,7 @@ export function healthMeta(health: DestinationHealth): Meta {
     case "healthy":
       return { tone: "ok", label: "Healthy" };
     case "degraded":
-      return { tone: "warn", label: "Degraded — recovering" };
+      return { tone: "warn", label: "Degraded · recovering" };
     case "failing":
       return { tone: "danger", label: "Failing" };
     case "paused":
@@ -60,7 +60,7 @@ export function outcomeMeta(
     return {
       tone: "danger",
       code: String(statusCode ?? 0),
-      reason: "Non-retryable response — no further attempts",
+      reason: "Non-retryable response · no further attempts",
     };
   }
   if (outcome === "timeout") {
@@ -72,14 +72,14 @@ export function outcomeMeta(
   return {
     tone: "warn",
     code: String(statusCode ?? 0),
-    reason: "Retryable response — another attempt is scheduled",
+    reason: "Retryable response · another attempt is scheduled",
   };
 }
 
 /** Worst-of aggregation for an event's delivery row: failed beats in-flight beats awaiting beats delivered. */
 export type EventRollup = "delivered" | "awaiting" | "in_flight" | "failed";
 
-/** Needs intervention outranks recovering — the actionable problem leads. */
+/** Needs intervention outranks recovering · the actionable problem leads. */
 const SEVERITY: Record<string, number> = {
   needs_intervention: 2,
   recovering: 1,

@@ -48,14 +48,14 @@ function rollupLabel(ev: EventListItem): { text: string; tone: "warn" | "danger"
   if (failed.length > 0) {
     const d = failed[0];
     return {
-      text: `${d.destinationName} — ${d.lastError ?? "failed"} (${failed.length} of ${ev.deliveries.length})`,
+      text: `${d.destinationName} · ${d.lastError ?? "failed"} (${failed.length} of ${ev.deliveries.length})`,
       tone: "danger",
     };
   }
   if (awaiting.length > 0) {
     const d = awaiting[0];
     return {
-      text: `${d.destinationName} — retrying (attempt ${d.attemptCount} of ${d.maxAttempts})`,
+      text: `${d.destinationName} · retrying (attempt ${d.attemptCount} of ${d.maxAttempts})`,
       tone: "warn",
     };
   }
@@ -121,7 +121,7 @@ function EventRow({
                 tone={meta.tone}
                 pulse={meta.pulse}
                 className="h-2 w-2"
-                title={`${d.destinationName} — ${meta.label}`}
+                title={`${d.destinationName} · ${meta.label}`}
               />
             );
           })}
@@ -206,7 +206,7 @@ function AttemptTable({
                   title={a.detail ?? meta.reason}
                 >
                   {isFinal
-                    ? "Retries exhausted — attempt limit reached"
+                    ? "Retries exhausted · attempt limit reached"
                     : a.outcome === "success"
                       ? "delivered"
                       : (a.detail ?? meta.reason)}
@@ -241,13 +241,13 @@ function DeliveryBlock({
         <StatusChip tone={meta.tone} label={meta.label} pulse={meta.pulse} />
         <span className="ml-auto text-2xs text-ink-3 tnum">
           {exhausted
-            ? `${d.attemptCount} of ${d.maxAttempts} — limit reached`
+            ? `${d.attemptCount} of ${d.maxAttempts} · limit reached`
             : `attempt ${d.attemptCount} of ${d.maxAttempts}`}
         </span>
       </div>
       <p className="mt-1.5 flex items-center gap-1.5">
         <span className="font-mono text-2xs text-ink-3">{d.id}</span>
-        <span className="text-2xs text-ink-3">— stable across retries</span>
+        <span className="text-2xs text-ink-3">· stable across retries</span>
         <CopyButton value={d.id} title="Copy delivery id" />
       </p>
 
@@ -257,7 +257,7 @@ function DeliveryBlock({
           <span className="font-semibold text-warn tnum">
             {inAbout(new Date(d.nextAttemptAt).getTime() - Date.now())}
           </span>{" "}
-          — attempt {d.attemptCount + 1} of {d.maxAttempts}
+          · attempt {d.attemptCount + 1} of {d.maxAttempts}
         </p>
       )}
       {d.status === "in_flight" && (
@@ -281,7 +281,7 @@ function DeliveryBlock({
               : `Delivered on attempt ${d.attemptCount} (cycle ${d.cycle})`)}
           {d.status === "failed" && (
             <span className="text-danger">
-              Terminal — will not retry until replayed
+              Terminal · will not retry until replayed
             </span>
           )}
           {d.status === "pending" && "Queued for delivery"}
@@ -484,7 +484,7 @@ export function EventsPage() {
         title="Events"
         subtitle={
           activeDestName
-            ? `Filtered to ${activeDestName} — from the incident workspace`
+            ? `Filtered to ${activeDestName} · from the incident workspace`
             : "Every accepted event, with its delivery outcomes per destination."
         }
       />
@@ -698,7 +698,7 @@ function ReplayDialog({
           if (!open) onClose();
         }}
         title="Replay this delivery?"
-        description={`The delivery to ${target?.name ?? ""} will be sent again as a new retry cycle. Deliveries may arrive more than once — destinations should deduplicate by delivery id.`}
+        description={`The delivery to ${target?.name ?? ""} will be sent again as a new retry cycle. Deliveries may arrive more than once · destinations should deduplicate by delivery id.`}
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={onClose} disabled={busy}>

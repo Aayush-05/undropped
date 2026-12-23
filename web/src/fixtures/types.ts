@@ -30,7 +30,7 @@ export interface Attempt {
 }
 
 export interface Delivery {
-  id: string; // stable across retries — the idempotency key
+  id: string; // stable across retries · the idempotency key
   destinationId: string;
   destinationName: string;
   status: DeliveryStatus;

@@ -9,7 +9,7 @@ import {
 } from "./derive";
 
 /*
- * Regression tests for the fixture dataset and its derivations — the same
+ * Regression tests for the fixture dataset and its derivations · the same
  * consistency rules the design review audits manually. These guard against
  * reintroducing the three classes of defect found in review:
  * destinations receiving events their filter excludes, non-chronological
