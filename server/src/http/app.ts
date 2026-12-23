@@ -131,19 +131,12 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
 
   // Ingest and playground sends publish an immediate, deduplicated
   // wake-up so accepted events are processed within seconds.
+  // IMPORTANT: in the Vercel deployment, the QStash publish must complete
+  // BEFORE the response is sent — the onResponse hook is unreliable in
+  // serverless (the function can freeze after res.end()). The publisher
+  // is exposed on the app instance so route handlers can call it directly.
   if (publisher) {
-    app.addHook("onResponse", async (req) => {
-      const url = req.url.split("?")[0]!;
-      const status = (req as { statusCode?: number }).statusCode ?? 0;
-      const isTrigger =
-        req.method === "POST" &&
-        status >= 200 &&
-        status < 300 &&
-        (url.startsWith("/ingest/") || url === "/api/playground/send");
-      if (isTrigger) {
-        await publisher.publishNow();
-      }
-    });
+    (app as unknown as { sweepPublisher: unknown }).sweepPublisher = publisher;
   }
 
   return app;

@@ -460,6 +460,13 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       eventIds.push(accepted.eventId);
       deliveries += accepted.deliveries;
     }
+
+    // Publish a QStash wake-up BEFORE responding (serverless-safe).
+    const publisher = (app as unknown as { sweepPublisher?: import("./sweepTrigger.js").SweepPublisher }).sweepPublisher;
+    if (publisher) {
+      await publisher.publishNow().catch(() => undefined);
+    }
+
     return { sent: count, eventIds: eventIds.slice(0, 5), deliveries };
   });
 }

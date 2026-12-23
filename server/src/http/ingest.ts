@@ -102,6 +102,14 @@ export function ingestRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
     }
 
     const accepted = await acceptEvent(db, endpoint, req.body, req.headers);
+
+    // Publish a QStash wake-up BEFORE responding — the onResponse hook is
+    // unreliable in serverless (the function may freeze after res.end()).
+    const publisher = (app as unknown as { sweepPublisher?: import("./sweepTrigger.js").SweepPublisher }).sweepPublisher;
+    if (publisher) {
+      await publisher.publishNow().catch(() => undefined);
+    }
+
     return reply.status(202).send({
       event_id: accepted.eventId,
       deliveries: accepted.deliveries,
