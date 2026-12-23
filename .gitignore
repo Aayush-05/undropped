@@ -10,3 +10,6 @@ tmp/
 !.env.test.example
 .DS_Store
 *.local
+.neon
+.vercel
+.env*
