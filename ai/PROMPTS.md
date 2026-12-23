@@ -159,6 +159,32 @@ lookup callback form (D20). Final: lint clean, typecheck clean, 62/62
 tests (9 web + 53 server), 17 real-data screenshots in
 `docs/screenshots/m4/`.
 
+## 2026-12-24 — Milestone 5: craft and reliability
+
+**Prompt 017 (human).** Craft and reliability pass, timeboxed: real-data
+visual audit (disclose the no-image-reading limitation explicitly),
+interaction craftsmanship, accessibility, subtle failure modes with
+targeted regressions, security review for public deployment, evaluator
+experience, engineering quality, deployment-readiness analysis of the
+polling-worker vs QStash-triggered models, full validation, and
+documentation of genuine AI mistakes for assessment evidence.
+
+**Prompt 018 (AI-initiated, reliability audit).** Reviewed the listed
+failure modes against code and tests; three were unverified or wrong
+and became regressions: (1) pause silently dropped fan-out — events
+accepted during a pause never reached the destination (D24); (2)
+concurrent replay idempotence was assumed, now proven single-cycle by
+the status-fence with a racing-calls test (D25); (3) ingest atomicity
+under mid-transaction failure was asserted-by-design, now proven with a
+trigger-forced rollback test (D26); redirect rejection similarly
+end-to-end tested (D27). Accessibility/responsive sweep on live data:
+overflow clean at 320/390/768/1440/1920 × 5 pages, WCAG AA contrast
+clean, no unnamed icon controls, keyboard focus renders the 2px ember
+outline, reduced-motion rule verified present in the served styles.
+Deployment readiness written (`docs/DEPLOYMENT.md`, D28) with the
+honest residual risk named: scheduling-provider unavailability pauses
+delivery, never acceptance.
+
 ## 2026-12-23 — Milestone 2 final refinement and validation
 
 **Prompt 011 (human, final review brief).** Master prompt remains

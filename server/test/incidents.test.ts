@@ -309,7 +309,9 @@ describe("playground", () => {
 
   it("accepts a 100-event burst through the same durable path", async () => {
     await ensurePlayground(db, listen.cfg);
-    // Only sim-ok receives (pause the others to keep the burst fast).
+    // Pause the two failure-mode simulators — under the M5 pause
+    // semantics their deliveries are still created (held pending, never
+    // claimed while paused), which is exactly what this test asserts.
     await db`UPDATE destinations SET paused = true WHERE name IN ('sim-fail', 'sim-slow')`;
 
     const started = Date.now();
@@ -325,8 +327,13 @@ describe("playground", () => {
 
     const events = await db<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM events`;
     const deliveries = await db<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM deliveries`;
+    const held = await db<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n FROM deliveries d
+      JOIN destinations dest ON dest.id = d.destination_id
+      WHERE dest.name IN ('sim-fail', 'sim-slow') AND d.status = 'pending'`;
     expect(events[0].n).toBe(100);
-    expect(deliveries[0].n).toBe(100); // sim-ok only
+    expect(deliveries[0].n).toBe(300); // every destination got its rows
+    expect(held[0].n).toBe(200); // paused ones held, not discarded
   });
 
   it("seeds simulator destinations that the engine can actually deliver to", async () => {

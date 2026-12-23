@@ -132,3 +132,28 @@ implemented before then.
 - **D23 — Fixture data is dev-only.** The fixture switcher renders only
   with `VITE_ENABLE_FIXTURES=1` and is labeled "(dev only)"; the normal
   build always reads the real backend. *Implemented.*
+
+## 2026-12-24 — Milestone 5: craft and reliability
+
+- **D24 — Pausing never discards.** Found in audit: the ingest fan-out
+  excluded paused destinations, so events accepted during a pause would
+  never reach them. Fan-out now creates pending deliveries for paused
+  destinations too; the claim query's pause gate holds them until
+  resume. Nothing is invisible — the pending delivery shows in the UI
+  the whole time. *Fixed, regression-tested.*
+- **D25 — Concurrent replay is single-cycle by construction.** The
+  replay UPDATE is fenced by `status IN ('failed','awaiting_retry')`;
+  racing requests produce exactly one cycle bump and one 409.
+  *Regression-tested.*
+- **D26 — Ingest atomicity proven, not asserted.** A trigger-based test
+  forces a mid-transaction fan-out failure and verifies the event row
+  rolls back with it — no acknowledged-but-unpersisted event is
+  possible. *Tested.*
+- **D27 — Redirect rejection verified end-to-end.** A 302-responding
+  destination produces exactly one attempt, terminal, never followed —
+  the SSRF-safe posture. *Tested.*
+- **D28 — Deployment readiness documented, not assumed.**
+  `docs/DEPLOYMENT.md` maps each local guarantee to the QStash-triggered
+  production model, names the residual risk (scheduling-provider
+  unavailability pauses delivery, never acceptance), and lists the six
+  integration tests M6 must run against the deployed stack.

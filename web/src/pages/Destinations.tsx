@@ -332,8 +332,8 @@ export function DestinationsPage() {
                         {d.paused ? "Resume" : "Pause"}
                         <span className="mt-0.5 block text-2xs font-normal text-ink-3">
                           {d.paused
-                            ? "Resumes the queue — the worker delivers what piled up"
-                            : "Holds new deliveries; queued ones keep retrying"}
+                            ? "Drains the queue — new and held deliveries resume flowing"
+                            : "Holds its deliveries as pending — nothing is discarded"}
                         </span>
                       </span>
                     </RowMenuItem>

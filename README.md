@@ -31,6 +31,10 @@ decision, not an investigation.
   engine; incident episodes; playground wired to the real pipeline;
   scoped replay with confirmation; live polling with stale-state
   handling. Fixture preview is dev-only (`VITE_ENABLE_FIXTURES=1`).
+- Milestone 5 (craft and reliability) ✅ — pause/resume without discard,
+  concurrent-replay and ingest-atomicity regressions, redirect
+  rejection, accessibility/responsive audit at 320–1920px, deployment
+  readiness analysis (`docs/DEPLOYMENT.md`).
 
 ## Repository layout
 
@@ -103,7 +107,7 @@ curl -X POST localhost:8787/ingest/$TOKEN \
 
 ## Reliability guarantees (established by tests, not claims)
 
-`npm test` runs 49 tests against real PostgreSQL and real local HTTP
+`npm test` runs 68 tests against real PostgreSQL and real local HTTP
 destination servers — no database mocks. The integration suite verifies:
 
 1. 100 events accepted in parallel are durably stored within 10s.
@@ -138,6 +142,10 @@ creates the database and applies migrations automatically.
 
 ## Known limitations (honest)
 
+- **Deployment execution model:** the demo runs the sweep via
+  QStash-triggered invocations; provider unavailability pauses
+  deliveries (never acceptance), bounded by a 15-minute janitor
+  schedule. Full analysis and required M6 tests: `docs/DEPLOYMENT.md`.
 - **Per-process rate limiting and per-process destination concurrency.**
   Multiple worker processes each enforce their own limits. The claim
   protocol still prevents double-delivery across processes; only the

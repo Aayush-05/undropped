@@ -44,8 +44,13 @@ export async function acceptEvent(
               ${JSON.stringify(storedHeaders)}::jsonb, ${JSON.stringify(payload)}::jsonb,
               ${payloadBytes})`;
 
+    // Fan out to every matching destination — INCLUDING paused ones. A
+    // paused destination's deliveries are created 'pending' and simply
+    // never claimed until it is resumed, so pausing can never silently
+    // discard an accepted event: the delivery is visible in the queue
+    // the whole time and drains on resume.
     const destinations = await tx<{ id: string; event_filter: string | null }[]>`
-      SELECT id, event_filter FROM destinations WHERE paused = false`;
+      SELECT id, event_filter FROM destinations`;
 
     let count = 0;
     for (const dest of destinations) {
