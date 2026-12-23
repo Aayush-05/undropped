@@ -28,15 +28,17 @@ function ago(seconds: number): string {
   return new Date(NOW - seconds * 1000).toISOString();
 }
 
-/** Demo retry backoff: 2s, 4s, 8s, 16s, 32s (6 attempts, ~92s to exhaust). */
+/** Demo retry backoff: 2s, 4s, 8s, 16s, 32s (6 attempts, ~62s to exhaust).
+ *  Attempts land at T+0, +2, +6, +14, +30, +62 seconds after arrival. */
 const BACKOFF = [2, 4, 8, 16, 32];
 
 function attemptTimes(receivedAgo: number): number[] {
+  // Returns seconds-ago, decreasing as attempts progress forward in time.
   const times: number[] = [];
   let t = receivedAgo;
   for (let i = 0; i < 6; i++) {
     times.push(t);
-    t += BACKOFF[i] ?? 32;
+    t -= BACKOFF[i] ?? 32;
   }
   return times;
 }
@@ -149,17 +151,19 @@ const resolvedWindow = [
         ANALYTICS.id,
         ANALYTICS.name,
         "delivered",
-        attemptTimes(3 * 3600).slice(0, 5).map((t, i) => ({
-          id: `atmpt_3hb_${i}`,
-          attemptNumber: i + 1,
-          startedAt: ago(t),
-          statusCode: 503,
-          latencyMs: 350 + i,
-          outcome: "retryable" as const,
-          detail: "Service unavailable",
-        })),
+        attemptTimes(3 * 3600)
+          .slice(0, 5)
+          .map((t, i) => ({
+            id: `atmpt_3hb_${i}`,
+            attemptNumber: i + 1,
+            startedAt: ago(t),
+            statusCode: i === 4 ? 200 : 503,
+            latencyMs: i === 4 ? 96 : 350 + i,
+            outcome: i === 4 ? ("success" as const) : ("retryable" as const),
+            detail: i === 4 ? undefined : "Service unavailable",
+          })),
       ),
-      ok("3h_c", ALERTS.id, ALERTS.name, 3 * 3600, 118),
+      // product.updated does not match alert-relay's event filter
     ],
   },
   {
@@ -190,7 +194,7 @@ const resolvedWindow = [
             detail: i === 3 ? undefined : "Service unavailable",
           })),
       ),
-      ok("3h_f", ALERTS.id, ALERTS.name, 3 * 3600 - 300, 124),
+      // order.created does not match alert-relay's event filter
     ],
   },
 ];
@@ -209,13 +213,43 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("a1", ORDERS.id, ORDERS.name, 20, 91),
       ok("a2", ANALYTICS.id, ANALYTICS.name, 20, 134),
-      dlv("a3", ALERTS.id, ALERTS.name, "awaiting_retry", [
+      // checkout.session.completed does not match alert-relay's event filter
+    ],
+  },
+  {
+    // Freshly arrived: orders and alert-relay both failed once and are
+    // inside their first backoff window.
+    id: "evt_2YQc40Mz2j",
+    type: "payment_intent.payment_failed",
+    source: "stripe",
+    endpoint: "stripe-prod",
+    receivedAt: ago(4),
+    payloadBytes: 1710,
+    payload: stripeish("payment_intent.payment_failed", 15000),
+    headers: { "content-type": "application/json", "stripe-signature": "t=176…,v1=9d31…" },
+    deliveries: [
+      dlv("b1", ORDERS.id, ORDERS.name, "awaiting_retry", [
         {
-          id: "atmpt_a3_1",
+          id: "atmpt_b1_0",
           attemptNumber: 1,
-          startedAt: ago(20),
+          startedAt: ago(4),
+          statusCode: 504,
+          latencyMs: 980,
+          outcome: "retryable",
+          detail: "Gateway timeout",
+        },
+      ], {
+        nextAttemptAt: ago(-2),
+        lastError: "504 Gateway timeout",
+      }),
+      ok("b2", ANALYTICS.id, ANALYTICS.name, 4, 121),
+      dlv("b3", ALERTS.id, ALERTS.name, "awaiting_retry", [
+        {
+          id: "atmpt_b3_0",
+          attemptNumber: 1,
+          startedAt: ago(4),
           statusCode: 503,
-          latencyMs: 360,
+          latencyMs: 357,
           outcome: "retryable",
           detail: "Service unavailable",
         },
@@ -226,78 +260,40 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     ],
   },
   {
-    id: "evt_2YQc40Mz2j",
-    type: "payment_intent.payment_failed",
-    source: "stripe",
-    endpoint: "stripe-prod",
-    receivedAt: ago(40),
-    payloadBytes: 1710,
-    payload: stripeish("payment_intent.payment_failed", 15000),
-    headers: { "content-type": "application/json", "stripe-signature": "t=176…,v1=9d31…" },
-    deliveries: [
-      // orders-service wobble: 4 failures, next attempt ~20s out
-      dlv("b1", ORDERS.id, ORDERS.name, "awaiting_retry", attemptTimes(40).slice(0, 4).map((t, i) => ({
-        id: `atmpt_b1_${i}`,
-        attemptNumber: i + 1,
-        startedAt: ago(t),
-        statusCode: 504,
-        latencyMs: 980 - i * 4,
-        outcome: "retryable" as const,
-        detail: "Gateway timeout",
-      })), {
-        nextAttemptAt: ago(-20),
-        lastError: "504 Gateway timeout",
-      }),
-      ok("b2", ANALYTICS.id, ANALYTICS.name, 40, 121),
-      dlv("b3", ALERTS.id, ALERTS.name, "awaiting_retry", [
-        {
-          id: "atmpt_b3_1",
-          attemptNumber: 1,
-          startedAt: ago(40),
-          statusCode: 503,
-          latencyMs: 357,
-          outcome: "retryable",
-          detail: "Service unavailable",
-        },
-      ], {
-        nextAttemptAt: ago(-4),
-        lastError: "503 Service unavailable",
-      }),
-    ],
-  },
-  {
+    // Arrived mid-backoff: both struggling destinations failed twice;
+    // attempt 3 is a few seconds out.
     id: "evt_2YQd97Vb5k",
     type: "refund.created",
     source: "stripe",
     endpoint: "stripe-prod",
-    receivedAt: ago(90),
+    receivedAt: ago(8),
     payloadBytes: 1640,
     payload: stripeish("refund.created", 25000),
     headers: { "content-type": "application/json", "stripe-signature": "t=176…,v1=1b77…" },
     deliveries: [
-      ok("c1", ORDERS.id, ORDERS.name, 90, 84),
-      ok("c2", ANALYTICS.id, ANALYTICS.name, 90, 121),
+      ok("c1", ORDERS.id, ORDERS.name, 8, 84),
+      ok("c2", ANALYTICS.id, ANALYTICS.name, 8, 121),
       dlv("c3", ALERTS.id, ALERTS.name, "awaiting_retry", [
         {
-          id: "atmpt_c3_1",
+          id: "atmpt_c3_0",
           attemptNumber: 1,
-          startedAt: ago(90),
+          startedAt: ago(8),
           statusCode: 503,
           latencyMs: 363,
           outcome: "retryable",
           detail: "Service unavailable",
         },
         {
-          id: "atmpt_c3_2",
+          id: "atmpt_c3_1",
           attemptNumber: 2,
-          startedAt: ago(86),
+          startedAt: ago(6),
           statusCode: 503,
           latencyMs: 352,
           outcome: "retryable",
           detail: "Service unavailable",
         },
       ], {
-        nextAttemptAt: ago(-6),
+        nextAttemptAt: ago(-2),
         lastError: "503 Service unavailable",
       }),
     ],
@@ -340,9 +336,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("e1", ORDERS.id, ORDERS.name, 9 * 60, 93),
       ok("e2", ANALYTICS.id, ANALYTICS.name, 9 * 60, 165),
-      dlv("e3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(9 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
-      }),
+      // invoice.paid does not match alert-relay's event filter
     ],
   },
   {
@@ -369,7 +363,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
         {
           id: "atmpt_f1_2",
           attemptNumber: 2,
-          startedAt: ago(14 * 60 - 4),
+          startedAt: ago(14 * 60 - 2),
           statusCode: 504,
           latencyMs: 952,
           outcome: "retryable",
@@ -378,7 +372,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
         {
           id: "atmpt_f1_3",
           attemptNumber: 3,
-          startedAt: ago(13 * 60 - 48),
+          startedAt: ago(13 * 60 + 48),
           statusCode: 200,
           latencyMs: 109,
           outcome: "success",
@@ -402,9 +396,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("g1", ORDERS.id, ORDERS.name, 16 * 60, 79),
       ok("g2", ANALYTICS.id, ANALYTICS.name, 16 * 60, 126),
-      dlv("g3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(16 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
-      }),
+      // customer.created does not match alert-relay's event filter
     ],
   },
   {
@@ -423,9 +415,7 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("h1", ORDERS.id, ORDERS.name, 31 * 60, 81),
       ok("h2", ANALYTICS.id, ANALYTICS.name, 31 * 60, 118),
-      dlv("h3", ALERTS.id, ALERTS.name, "failed", exhaustedAttempts(31 * 60), {
-        lastError: "Retries exhausted — 503 Service unavailable",
-      }),
+      // order.updated does not match alert-relay's event filter
     ],
   },
   {
@@ -463,7 +453,8 @@ export const FIXTURE_EVENTS: WebhookEvent[] = ([
     deliveries: [
       ok("j1", ORDERS.id, ORDERS.name, 45 * 60, 88),
       ok("j2", ANALYTICS.id, ANALYTICS.name, 45 * 60, 143),
-      ok("j3", ALERTS.id, ALERTS.name, 45 * 60, 121),
+      // alert-relay filters on payment_intent./charge./refund. — checkout
+      // events do not fan out to it (no delivery row at all).
     ],
   },
   ...resolvedWindow,

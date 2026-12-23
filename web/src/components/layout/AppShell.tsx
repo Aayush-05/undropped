@@ -123,14 +123,14 @@ function MobileBottomNav() {
             key={item.to}
             to={item.to}
             aria-current={active ? "page" : undefined}
-            className="flex flex-col items-center justify-center gap-1"
+            className="flex min-w-0 flex-col items-center justify-center gap-1 px-1"
           >
             <Icon
-              className={cn("h-[18px] w-[18px]", active ? "text-ink" : "text-ink-3")}
+              className={cn("h-[18px] w-[18px] shrink-0", active ? "text-ink" : "text-ink-3")}
             />
             <span
               className={cn(
-                "text-2xs",
+                "max-w-full truncate text-[10px] leading-none",
                 active ? "font-medium text-ink" : "text-ink-3",
               )}
             >

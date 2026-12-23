@@ -24,10 +24,12 @@ export function StatusDot({
   tone,
   pulse = false,
   className,
+  title,
 }: {
   tone: Tone;
   pulse?: boolean;
   className?: string;
+  title?: string;
 }) {
   return (
     <span
@@ -37,6 +39,7 @@ export function StatusDot({
         pulse && "pulse-dot",
         className,
       )}
+      title={title}
       aria-hidden="true"
     />
   );

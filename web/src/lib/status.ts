@@ -79,6 +79,17 @@ export function outcomeMeta(
 /** Worst-of aggregation for an event's delivery row: failed beats in-flight beats awaiting beats delivered. */
 export type EventRollup = "delivered" | "awaiting" | "in_flight" | "failed";
 
+/** Needs intervention outranks recovering — the actionable problem leads. */
+const SEVERITY: Record<string, number> = {
+  needs_intervention: 2,
+  recovering: 1,
+  resolved: 0,
+};
+
+export function sortIncidents<T extends { status: string }>(list: T[]): T[] {
+  return [...list].sort((a, b) => SEVERITY[b.status] - SEVERITY[a.status]);
+}
+
 export function eventRollup(deliveries: Array<{ status: DeliveryStatus }>): EventRollup {
   let awaiting = false;
   let inFlight = false;

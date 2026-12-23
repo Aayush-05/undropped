@@ -77,10 +77,11 @@ export function DestinationsPage() {
       <div className="overflow-hidden rounded-md border border-line bg-surface">
         {destinations.map((d) => {
           const meta = healthMeta(d.health);
+          const failingNow = d.health === "failing" || d.health === "degraded";
           return (
             <div
               key={d.id}
-              className={`${GRID} flex-col gap-2 border-b border-line px-4 py-2.5 last:border-0 md:flex-row md:py-3.5`}
+              className={`${GRID} flex-col gap-1.5 border-b border-line px-4 py-2.5 last:border-0 md:flex-row md:gap-4 md:py-3.5`}
             >
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-ink" title={d.name}>
@@ -92,17 +93,29 @@ export function DestinationsPage() {
                   </span>
                   <CopyButton value={d.url} title="Copy URL" />
                 </p>
-                <p className="mt-0.5 font-mono text-2xs text-ink-3">
-                  {d.eventFilter ? `filter: ${d.eventFilter}` : "all events"}
+                <p className="mt-0.5 font-mono text-2xs text-ink-3" title={d.eventFilter ?? undefined}>
+                  {d.eventFilter ? (
+                    d.eventFilter.split(",").join(" · ")
+                  ) : (
+                    <span title="Receives every accepted event type">all events</span>
+                  )}
                 </p>
               </div>
 
               <div className="min-w-0">
                 <StatusChip tone={meta.tone} label={meta.label} />
                 {d.lastFailure && (
-                  <p className="mt-0.5 text-xs text-ink-2">
-                    <span className="text-danger">{d.lastFailure.reason}</span>
-                    <span className="text-ink-3"> · {timeAgo(d.lastFailure.at)} ago</span>
+                  <p className="mt-0.5 text-xs">
+                    {failingNow ? (
+                      <>
+                        <span className="text-danger">{d.lastFailure.reason}</span>
+                        <span className="text-ink-3"> · last failure {timeAgo(d.lastFailure.at)} ago</span>
+                      </>
+                    ) : (
+                      <span className="text-ink-3">
+                        previous failure {timeAgo(d.lastFailure.at)} ago — recovered
+                      </span>
+                    )}
                   </p>
                 )}
               </div>
@@ -135,19 +148,21 @@ export function DestinationsPage() {
                   </RowMenuTrigger>
                   <RowMenuContent>
                     <RowMenuItem disabled onSelect={() => undefined}>
-                      <span
-                        title={
-                          d.paused
-                            ? "Resume delivers queued events (Milestone 4)"
-                            : "Pause holds new deliveries; queued ones keep retrying (Milestone 4)"
-                        }
-                      >
+                      <span>
                         {d.paused ? "Resume" : "Pause"}
+                        <span className="mt-0.5 block text-2xs font-normal text-ink-3">
+                          {d.paused
+                            ? "Resumes queued deliveries — Milestone 4"
+                            : "Holds new deliveries; queued ones retry — Milestone 4"}
+                        </span>
                       </span>
                     </RowMenuItem>
                     <RowMenuItem disabled destructive onSelect={() => undefined}>
-                      <span title="Removing a destination requires the live pipeline (Milestone 4)">
+                      <span>
                         Remove
+                        <span className="mt-0.5 block text-2xs font-normal text-ink-3">
+                          Requires the live pipeline — Milestone 4
+                        </span>
                       </span>
                     </RowMenuItem>
                   </RowMenuContent>

@@ -23,8 +23,9 @@ export function CopyButton({
     <button
       type="button"
       title={title ?? "Copy"}
+      aria-label={title ?? "Copy"}
       className={cn(
-        "inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-xs text-ink-2",
+        "inline-flex h-7 items-center gap-1 rounded-sm px-1.5 text-xs text-ink-2",
         "hover:bg-subtle hover:text-ink",
         className,
       )}

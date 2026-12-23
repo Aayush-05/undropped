@@ -9,7 +9,7 @@ import { ErrorState } from "../components/ui/ErrorState";
 import { SectionSkeleton } from "../components/ui/Skeleton";
 import { useFixtures } from "../fixtures/store";
 import type { Incident } from "../fixtures/types";
-import { incidentMeta } from "../lib/status";
+import { incidentMeta, sortIncidents } from "../lib/status";
 import { absoluteTime, timeAgo } from "../lib/time";
 import { cn } from "../lib/cn";
 
@@ -46,7 +46,7 @@ function Stat({
       >
         {value}
       </p>
-      <p className="mt-1 text-2xs font-medium uppercase tracking-wide text-ink-3">
+      <p className="mt-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3">
         {label}
       </p>
     </div>
@@ -73,7 +73,7 @@ function IncidentBlock({ inc }: { inc: Incident }) {
       </div>
 
       <div className="space-y-4 px-5 py-4">
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 sm:gap-x-8">
           <Stat value={c.events} label="events affected" />
           <Stat value={c.delivered} label="recovered automatically" tone="ok" />
           <Stat
@@ -157,8 +157,11 @@ function IncidentBlock({ inc }: { inc: Incident }) {
             </Link>
           </div>
           <p className="text-xs text-ink-3">
-            Replay is scoped to this episode. Deliveries may arrive more than
-            once — destinations should deduplicate by delivery id.
+            Replay is scoped to this episode — deliveries may arrive more than
+            once, so destinations should deduplicate by delivery id.
+            {c.failed > 0
+              ? " The replay action activates when the live pipeline connects (Milestone 4); until then this is fixture preview data."
+              : ""}
           </p>
         </div>
       </div>
@@ -186,7 +189,7 @@ function ResolvedRow({ inc }: { inc: Incident }) {
 
 export function IncidentsPage() {
   const { incidents, scenario } = useFixtures();
-  const active = incidents.filter((i) => i.status !== "resolved");
+  const active = sortIncidents(incidents.filter((i) => i.status !== "resolved"));
   const resolved = incidents.filter((i) => i.status === "resolved");
 
   if (scenario === "loading") {

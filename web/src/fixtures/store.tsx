@@ -44,9 +44,11 @@ export function FixtureProvider({ children }: { children: ReactNode }) {
   const [scenario, setScenario] = useState<Scenario>("active");
 
   const store = useMemo<FixtureStore>(() => {
-    // Loading and error previews use the active dataset; pages render states.
+    // Loading and error previews render designed states over the active
+    // dataset — the requested scenario label is preserved so pages can
+    // branch on it.
     if (scenario === "loading" || scenario === "error") {
-      return build("active", setScenario);
+      return { ...build("active", setScenario), scenario, setScenario };
     }
     return build(scenario, setScenario);
   }, [scenario]);

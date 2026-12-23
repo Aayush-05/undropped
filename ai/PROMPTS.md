@@ -103,3 +103,55 @@ clean at 320/375/390/430/1440; contrast audit failed tertiary ink
 20 after-screenshots preserved in `docs/screenshots/m2-refined/` (before
 set retained in `docs/screenshots/m2/`); decisions and rationale recorded
 in `docs/DESIGN.md` for PRODUCT.md.
+
+## 2026-12-23 — Milestone 2 final refinement and validation
+
+**Prompt 011 (human, final review brief).** Master prompt remains
+authoritative; this is a final refinement pass before the milestone gate.
+Investigate desktop right-edge clipping (defect vs capture artifact);
+validate desktop 1024–1920 and mobile 320–430; fix bottom-nav label
+collisions, truncated filter labels, unreadable attempt outcome columns,
+inconsistent incident metric alignment; audit fixture semantics
+(alert-relay's event filter vs its deliveries; retry chronology;
+delivery accounting); loading/error screenshots reportedly showing
+active data; WCAG AA + keyboard validation; no scope expansion, no
+backend wiring; validate and report with PASS/FAIL per criterion, then
+STOP.
+
+**Prompt 012 (AI-initiated, root-cause execution and validation).**
+Findings and fixes, each verified in the live app:
+(1) Desktop "clipping" was a capture artifact — pixel analysis of the
+supplied PNGs (dependency-free PNG unfilter script) found ~7,900
+content pixels touching the right edge while the DOM audit showed no
+overflow; the harness scaled 1440px content for an assumed 800px window
+against a ~719px capture viewport. Harness now auto-fits the real
+window; new captures: 0 edge-content pixels.
+(2) Loading/error previews really did render active data — the fixture
+store discarded the requested scenario label when building the active
+dataset for those states. Fixed; all five states verified distinct in
+the DOM.
+(3) alert-relay's event filter was violated by seven fixture events
+(customer.created, invoice.paid, order.updated, two checkout events,
+product.updated, order.created) — removed those delivery rows; filtered
+destinations now produce no delivery at all, surfaced in the event
+detail as an explicit "filtered out for this event type" line.
+(4) `attemptTimes()` walked backwards — every schedule-generated
+attempt history ran reverse-chronologically; fixed to T+0,+2,+6,+14,+30,+62
+and re-timed two "awaiting retry" events (4s and 8s old) so their next
+attempts are genuinely in the future.
+(5) A delivered fixture delivery had no success attempt — replaced with
+a five-attempt 4-fail-then-200 history.
+(6) Added `vitest` fixture-regression tests (9 tests: filter respect,
+chronology, before-receipt, success/fail status integrity, totals
+reconciliation, episode accounting, healthy-view consistency,
+events-vs-deliveries) — they caught defects (4) and (5) before
+validation.
+(7) Mobile: attempt rows stack identity/outcome instead of squeezing;
+incident stats use fixed grids (2-col/4-col); bottom-nav labels fit at
+320px (measured); failure lines wrap on mobile with title reveals;
+retry countdowns render as a fixed-location chip; destinations
+distinguish "previous failure — recovered" from current failures;
+destination menu items show visible reasons, not hover-only tooltips.
+Validation: 45 page/viewport overflow combinations clean; AA contrast
+clean on 6 combos; keyboard focus renders the 2px ember outline;
+26 final screenshots in `docs/screenshots/m2-final/`.

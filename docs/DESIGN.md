@@ -126,3 +126,42 @@ owner's review, with rationale (before: `docs/screenshots/m2/`, after:
     scenario switch (Active / Healthy / Empty / Loading / Error) —
     skeletons and a "stored events are safe while this view is
     unavailable" error panel.
+
+## Final validation pass (post-review, 2026-12-23)
+
+Root causes found and fixed rather than patched over:
+
+1. **Screenshot "clipping" was a capture artifact, not an app defect.**
+   Pixel analysis of the supplied PNGs showed ~7,900 app-content pixels
+   touching the right capture edge while DOM audits showed no overflow:
+   the harness scaled 1440px content for an assumed 800px window against
+   a ~719px viewport. The harness now auto-fits the real window; new
+   captures measure 0 edge-content pixels.
+2. **Loading/error previews rendered active data** — the fixture store
+   dropped the requested scenario when building the active dataset for
+   those states. Fixed; each of the five states is verified distinct in
+   the DOM.
+3. **alert-relay's event filter was fiction** — seven events had
+   deliveries to it that its own filter excludes. Those delivery rows no
+   longer exist; the event detail discloses "filtered out for this
+   event type" so filtering is visible, not silent.
+4. **`attemptTimes()` walked backwards in time.** Every
+   schedule-generated attempt history was reverse-chronological; the
+   regression suite caught it. Fixed to T+0,+2,+6,+14,+30,+62s, and the
+   "awaiting retry" fixtures were re-timed (4s/8s old) so their next
+   attempts are genuinely in the future.
+5. **A delivered fixture had no success attempt** — replaced with a
+   truthful 4-fails-then-200 history.
+6. **Historical vs current failures** read differently now: a healthy
+   destination shows "previous failure — recovered", a failing one
+   shows the live error.
+7. **Attempt tables on mobile** stack identity (#, time, code, latency)
+   and outcome on two lines instead of squeezing an unreadable outcome
+   column; incident stats use fixed grids so alignment is stable at
+   every width; retry countdowns render in a fixed, findable spot under
+   the delivery header.
+8. **Nine regression tests** (`web/src/fixtures/data.test.ts`) now pin
+   the review's consistency rules: filters respected, chronology,
+   no-attempt-before-receipt, status/attempt integrity, totals
+   reconciliation, episode accounting, events-vs-deliveries
+   distinction.

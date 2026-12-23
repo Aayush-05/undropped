@@ -10,7 +10,7 @@ import { SectionSkeleton, Skeleton } from "../components/ui/Skeleton";
 import { useFixtures } from "../fixtures/store";
 import { stateTotals } from "../fixtures/derive";
 import type { Incident } from "../fixtures/types";
-import { incidentMeta, healthMeta } from "../lib/status";
+import { incidentMeta, healthMeta, sortIncidents } from "../lib/status";
 import { absoluteTime, timeAgo } from "../lib/time";
 import { cn } from "../lib/cn";
 
@@ -121,37 +121,34 @@ function IncidentCard({ inc }: { inc: Incident }) {
       </div>
 
       <div>
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <span className="flex items-baseline gap-1.5">
-            <span className="text-sm font-semibold text-ok tnum">
+        <div className="grid grid-cols-3 gap-3">
+          <span>
+            <span className="block text-sm font-semibold text-ok tnum">
               {c.delivered}
             </span>
-            <span className="text-xs text-ink-2">delivered</span>
+            <span className="text-2xs text-ink-2">delivered</span>
           </span>
-          <span className="flex items-baseline gap-1.5">
+          <span>
             <span
               className={cn(
-                "text-sm font-semibold tnum",
+                "block text-sm font-semibold tnum",
                 c.awaitingRetry > 0 ? "text-warn" : "text-ink-3",
               )}
             >
               {c.awaitingRetry}
             </span>
-            <span className="text-xs text-ink-2">retrying</span>
+            <span className="text-2xs text-ink-2">retrying</span>
           </span>
-          <span className="flex items-baseline gap-1.5">
+          <span>
             <span
               className={cn(
-                "text-sm font-semibold tnum",
+                "block text-sm font-semibold tnum",
                 c.failed > 0 ? "text-danger" : "text-ink-3",
               )}
             >
               {c.failed}
             </span>
-            <span className="text-xs text-ink-2">need replay</span>
-          </span>
-          <span className="ml-auto text-xs text-ink-3">
-            {c.events} events affected
+            <span className="text-2xs text-ink-2">need replay</span>
           </span>
         </div>
         <OutcomeBar
@@ -163,9 +160,10 @@ function IncidentCard({ inc }: { inc: Incident }) {
       </div>
 
       <p className="text-xs text-ink-2">
+        {c.events} events affected
         {inc.lastFailure && (
           <>
-            Last failure {timeAgo(inc.lastFailure.at)} ago — {inc.lastFailure.reason}
+            {" "}· last failure {timeAgo(inc.lastFailure.at)} ago — {inc.lastFailure.reason}
           </>
         )}
       </p>
@@ -202,6 +200,7 @@ function DestinationRows() {
     <div className="rounded-md border border-line bg-surface">
       {destinations.map((d) => {
         const meta = healthMeta(d.health);
+        const failingNow = d.health === "failing" || d.health === "degraded";
         return (
           <div
             key={d.id}
@@ -223,9 +222,14 @@ function DestinationRows() {
                 <span className="text-danger"> · {d.counts24h.failed} failed</span>
               )}
             </span>
-            <span className="min-w-0 flex-1 truncate text-xs text-ink-3 sm:text-right" title={d.lastFailure?.reason}>
+            <span
+              className="min-w-0 flex-1 truncate text-xs text-ink-3 sm:text-right"
+              title={d.lastFailure ? `${d.lastFailure.reason} at ${absoluteTime(d.lastFailure.at)}` : undefined}
+            >
               {d.lastFailure
-                ? `last failure ${timeAgo(d.lastFailure.at)} ago`
+                ? failingNow
+                  ? `last failure ${timeAgo(d.lastFailure.at)} ago`
+                  : `previous failure ${timeAgo(d.lastFailure.at)} ago`
                 : d.lastDeliveryAt
                   ? `last delivery ${timeAgo(d.lastDeliveryAt)} ago`
                   : "no deliveries yet"}
@@ -275,7 +279,7 @@ function StateStrip() {
 
 export function OverviewPage() {
   const { incidents, events, scenario } = useFixtures();
-  const active = incidents.filter((i) => i.status !== "resolved");
+  const active = sortIncidents(incidents.filter((i) => i.status !== "resolved"));
 
   if (scenario === "loading") {
     return (

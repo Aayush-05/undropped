@@ -25,7 +25,7 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       className={cn(
-        "relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full border transition-colors duration-100",
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-100",
         checked
           ? "border-ok bg-ok/15"
           : "border-line-strong bg-subtle-2",
@@ -36,8 +36,8 @@ export function Switch({
     >
       <span
         className={cn(
-          "inline-block h-3 w-3 rounded-full transition-transform duration-100",
-          checked ? "translate-x-4 bg-ok" : "translate-x-0.5 bg-ink-3",
+          "inline-block h-3.5 w-3.5 rounded-full transition-transform duration-100",
+          checked ? "translate-x-[18px] bg-ok" : "translate-x-0.5 bg-ink-3",
         )}
       />
     </button>

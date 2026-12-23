@@ -25,11 +25,15 @@
   <body>
     <div id="stage"><iframe id="f"></iframe></div>
     <script>
-      // Fixture-preview capture harness: ?w=1440&h=900&scale=0.55&path=/events
+      // Fixture-preview capture harness: ?w=1440&h=900&path=/events
+      // Scale defaults to whatever fits the current window width, so the
+      // capture never clips content regardless of window size.
       const q = new URLSearchParams(location.search);
       const w = +(q.get("w") || 1440);
       const h = +(q.get("h") || 900);
-      const s = +(q.get("scale") || 0.55);
+      const s = q.has("scale")
+        ? +q.get("scale")
+        : Math.min(1, (window.innerWidth - 6) / w);
       const p = q.get("path") || "/";
       const f = document.getElementById("f");
       f.style.width = w + "px";

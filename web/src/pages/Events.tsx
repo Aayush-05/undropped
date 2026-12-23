@@ -20,6 +20,7 @@ import {
   timeAgo,
 } from "../lib/time";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { matchesEventFilter } from "../lib/filter";
 import { cn } from "../lib/cn";
 
 type StatusFilter = "all" | "delivered" | "awaiting" | "failed";
@@ -86,9 +87,15 @@ function EventRow({
         selected ? "bg-subtle" : "hover:bg-subtle/60",
       )}
     >
-      {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
+      {selected && <span className="absolute inset-y-0 left-0 w-[3px] bg-accent" />}
       <div className="flex items-baseline justify-between gap-3">
-        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink" title={ev.type}>
+        <span
+          className={cn(
+            "min-w-0 truncate font-mono text-sm text-ink",
+            selected ? "font-semibold" : "font-medium",
+          )}
+          title={ev.type}
+        >
           {ev.type}
         </span>
         <span
@@ -111,6 +118,7 @@ function EventRow({
                 tone={meta.tone}
                 pulse={meta.pulse}
                 className="h-2 w-2"
+                title={`${d.destinationName} — ${meta.label}`}
               />
             );
           })}
@@ -119,7 +127,7 @@ function EventRow({
       {failure && (
         <p
           className={cn(
-            "mt-1 truncate text-xs",
+            "mt-1 text-xs sm:truncate",
             failure.tone === "danger" ? "text-danger" : "text-warn",
           )}
           title={failure.text}
@@ -137,14 +145,17 @@ function EventRow({
 }
 
 /**
- * Attempt history as an aligned readout. The final attempt of an exhausted
- * delivery says so — it never claims another attempt is scheduled.
+ * Attempt history as an aligned readout. Desktop renders a four-column
+ * table; mobile stacks identity (attempt, time, code, latency) on one
+ * line and the outcome below it, so nothing is unreadably squeezed.
+ * The final attempt of an exhausted delivery says so — it never claims
+ * another attempt is scheduled.
  */
 function AttemptTable({ d }: { d: Delivery }) {
   const exhausted = d.status === "failed";
   return (
     <div className="overflow-hidden rounded-sm border border-line">
-      <div className="grid grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] gap-x-2 border-b border-line bg-subtle/70 px-2.5 py-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3">
+      <div className="hidden grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] gap-x-2 border-b border-line bg-subtle/70 px-2.5 py-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3 sm:grid">
         <span>#</span>
         <span>time</span>
         <span>code</span>
@@ -166,40 +177,47 @@ function AttemptTable({ d }: { d: Delivery }) {
 function AttemptRow({ attempt, isFinal }: { attempt: Attempt; isFinal: boolean }) {
   const meta = outcomeMeta(attempt.outcome, attempt.statusCode);
   return (
-    <li className="grid grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] items-baseline gap-x-2 border-b border-line px-2.5 py-1.5 text-xs last:border-0 hover:bg-subtle/50">
-      <span className="font-mono text-ink-3 tnum">{attempt.attemptNumber}</span>
-      <span className="font-mono text-ink-3">
-        {attempt.startedAt ? clockTime(attempt.startedAt) : "—"}
-      </span>
-      <span
-        className={cn(
-          "font-mono font-medium",
-          meta.tone === "ok"
-            ? "text-ok"
-            : meta.tone === "danger"
-              ? "text-danger"
-              : "text-warn",
-        )}
-      >
-        {meta.code}
-      </span>
-      <span className="flex min-w-0 items-baseline justify-between gap-2">
+    <li className="border-b border-line px-2.5 py-1.5 text-xs last:border-0 hover:bg-subtle/50 sm:grid sm:grid-cols-[2.25rem_4.5rem_3.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-x-2">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 sm:contents">
+        <span className="font-mono text-ink-3 tnum">{attempt.attemptNumber}</span>
+        <span className="font-mono text-ink-3">
+          {attempt.startedAt ? clockTime(attempt.startedAt) : "—"}
+        </span>
         <span
-          className={cn("min-w-0 truncate", isFinal ? "font-medium text-danger" : "text-ink-2")}
+          className={cn(
+            "font-mono font-medium",
+            meta.tone === "ok"
+              ? "text-ok"
+              : meta.tone === "danger"
+                ? "text-danger"
+                : "text-warn",
+          )}
+        >
+          {meta.code}
+        </span>
+        {attempt.latencyMs != null && (
+          <span className="font-mono text-ink-3 tnum sm:hidden">
+            {attempt.latencyMs}ms
+          </span>
+        )}
+      </div>
+      <div className="mt-1 flex min-w-0 items-baseline justify-between gap-2 sm:mt-0">
+        <span
+          className={cn("min-w-0 break-words", isFinal ? "font-medium text-danger" : "text-ink-2")}
           title={isFinal ? "Retries exhausted — attempt limit reached" : meta.reason}
         >
           {isFinal
-            ? "Retries exhausted"
+            ? "Retries exhausted — attempt limit reached"
             : attempt.outcome === "success"
               ? "delivered"
               : meta.reason}
         </span>
         {attempt.latencyMs != null && (
-          <span className="shrink-0 font-mono text-ink-3 tnum">
+          <span className="hidden shrink-0 font-mono text-ink-3 tnum sm:inline">
             {attempt.latencyMs}ms
           </span>
         )}
-      </span>
+      </div>
     </li>
   );
 }
@@ -223,6 +241,23 @@ function DeliveryBlock({ d }: { d: Delivery }) {
         <CopyButton value={d.id} title="Copy delivery id" />
       </p>
 
+      {/* Retry countdown lives in a fixed, easy-to-locate spot. */}
+      {d.status === "awaiting_retry" && d.nextAttemptAt && (
+        <p className="mt-2.5 flex flex-wrap items-baseline gap-x-1.5 rounded-sm bg-warn-soft px-2.5 py-1.5 text-xs text-ink-2">
+          Next attempt in{" "}
+          <span className="font-semibold text-warn tnum">
+            {inAbout(new Date(d.nextAttemptAt).getTime() - Date.now())}
+          </span>{" "}
+          — attempt {d.attemptCount + 1} of {d.maxAttempts}
+        </p>
+      )}
+      {d.status === "in_flight" && (
+        <p className="mt-2.5 flex items-center gap-2 rounded-sm bg-subtle px-2.5 py-1.5 text-xs text-ink-2">
+          <StatusDot tone="neutral" pulse />
+          Attempt in progress…
+        </p>
+      )}
+
       {d.attempts.length > 0 && (
         <div className="mt-3">
           <AttemptTable d={d} />
@@ -231,16 +266,6 @@ function DeliveryBlock({ d }: { d: Delivery }) {
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-ink-2">
-          {d.status === "awaiting_retry" && d.nextAttemptAt && (
-            <>
-              Next attempt in{" "}
-              <span className="font-medium text-warn">
-                {inAbout(new Date(d.nextAttemptAt).getTime() - Date.now())}
-              </span>{" "}
-              (attempt {d.attemptCount + 1} of {d.maxAttempts})
-            </>
-          )}
-          {d.status === "in_flight" && "Attempt in progress…"}
           {d.status === "delivered" &&
             (d.attemptCount === 1
               ? "Delivered on first attempt"
@@ -251,6 +276,8 @@ function DeliveryBlock({ d }: { d: Delivery }) {
             </span>
           )}
           {d.status === "pending" && "Queued for delivery"}
+          {d.status === "awaiting_retry" && "Backing off before the next attempt"}
+          {d.status === "in_flight" && "Request is en route"}
         </p>
         {d.status === "failed" && (
           <Button
@@ -337,7 +364,24 @@ function PayloadBlock({ ev }: { ev: WebhookEvent }) {
   );
 }
 
-function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) {
+function EventDetail({
+  ev,
+  destinations,
+  onBack,
+}: {
+  ev: WebhookEvent;
+  destinations: ReturnType<typeof useFixtures>["destinations"];
+  onBack?: () => void;
+}) {
+  // Destinations whose event filter excludes this event type get no
+  // delivery at all — say so explicitly rather than leaving it ambiguous.
+  const filteredOut = destinations.filter(
+    (d) =>
+      d.eventFilter !== null &&
+      !matchesEventFilter(d.eventFilter, ev.type) &&
+      !ev.deliveries.some((x) => x.destinationId === d.id),
+  );
+
   return (
     <div className="min-w-0 space-y-6">
       {onBack && (
@@ -365,6 +409,16 @@ function EventDetail({ ev, onBack }: { ev: WebhookEvent; onBack?: () => void }) 
         <h3 className="text-2xs font-medium uppercase tracking-widest text-ink-3">
           Deliveries
         </h3>
+        {filteredOut.length > 0 && (
+          <p className="text-xs text-ink-3">
+            {filteredOut.length === 1 ? "1 destination is" : `${filteredOut.length} destinations are`}{" "}
+            filtered out for this event type:{" "}
+            <span className="font-mono">
+              {filteredOut.map((d) => d.name).join(", ")}
+            </span>
+            .
+          </p>
+        )}
         {ev.deliveries.map((d) => (
           <DeliveryBlock key={d.id} d={d} />
         ))}
@@ -426,7 +480,11 @@ export function EventsPage() {
   if (!isDesktop && mobileDetailId && selected) {
     return (
       <div className="space-y-6">
-        <EventDetail ev={selected} onBack={() => setMobileDetailId(null)} />
+        <EventDetail
+          ev={selected}
+          destinations={destinations}
+          onBack={() => setMobileDetailId(null)}
+        />
       </div>
     );
   }
@@ -571,7 +629,7 @@ export function EventsPage() {
         {isDesktop && (
           <div className="min-w-0 lg:sticky lg:top-8 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto lg:pr-1">
             {selected ? (
-              <EventDetail ev={selected} />
+              <EventDetail ev={selected} destinations={destinations} />
             ) : (
               <EmptyState
                 headline="Select an event"
