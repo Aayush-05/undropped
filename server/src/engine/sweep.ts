@@ -3,6 +3,7 @@ import type { Db } from "../db/sql.js";
 import { uuidv7 } from "../db/ids.js";
 import { deliver } from "./deliver.js";
 import { backoffDelayMs, parseRetryAfter } from "./retry.js";
+import { noteFailure, noteSuccess, resolveQuietIncidents } from "./incidents.js";
 
 /**
  * The delivery engine — one transport-agnostic core with two drivers:
@@ -99,6 +100,7 @@ export class DeliveryEngine {
     };
 
     stats.reclaimed = await this.reclaimExpired();
+    await resolveQuietIncidents(this.db);
     if (!this.hasCapacity()) return stats;
 
     const capacity = this.cfg.globalConcurrency - this.globalInFlight;
@@ -158,6 +160,21 @@ export class DeliveryEngine {
             detail = COALESCE(a.detail, 'Worker did not record an outcome before the claim expired.')
         WHERE a.outcome = 'in_progress'
           AND a.delivery_id IN (SELECT id FROM deliveries WHERE status <> 'in_flight')`;
+
+      // A final attempt lost to a crash is a terminal failure — the
+      // destination's episode escalates to needing intervention.
+      const reclaimedIdList = reclaimedIds.map((r) => r.id);
+      await this.db`
+        UPDATE incidents i SET
+          status = 'needs_intervention'::incident_status,
+          quiet_until = now() + (${this.cfg.incidentQuietMs}::bigint * interval '1 millisecond'),
+          last_failure_at = now(),
+          last_error = 'Worker lost the claim during the final attempt — delivery marked failed.',
+          updated_at = now()
+        FROM deliveries d
+        WHERE d.id = ANY(${reclaimedIdList}::uuid[])
+          AND i.destination_id = d.destination_id
+          AND i.status <> 'resolved'`;
     }
     return reclaimedIds.length;
   }
@@ -327,7 +344,10 @@ export class DeliveryEngine {
               claimed_at = NULL,
               lease_expires_at = NULL,
               updated_at = now()
-          WHERE id = ${row.id} AND lease_expires_at = ${lease}`;
+          WHERE id = ${row.id} AND lease_expires_at = ${lease}
+          RETURNING id`;
+        // Same transaction: an incident can never disagree with delivery state.
+        await noteSuccess(tx, row.destination_id, this.cfg.incidentQuietMs);
       } else if (terminal) {
         updated = await tx`
           UPDATE deliveries
@@ -340,7 +360,12 @@ export class DeliveryEngine {
               claimed_at = NULL,
               lease_expires_at = NULL,
               updated_at = now()
-          WHERE id = ${row.id} AND lease_expires_at = ${lease}`;
+          WHERE id = ${row.id} AND lease_expires_at = ${lease}
+          RETURNING id`;
+        await noteFailure(tx, row.destination_id, updated[0]?.last_error ?? result.detail ?? "Delivery failed", {
+          terminal: true,
+          quietMs: this.cfg.incidentQuietMs,
+        });
       } else {
         updated = await tx`
           UPDATE deliveries
@@ -351,7 +376,12 @@ export class DeliveryEngine {
               claimed_at = NULL,
               lease_expires_at = NULL,
               updated_at = now()
-          WHERE id = ${row.id} AND lease_expires_at = ${lease}`;
+          WHERE id = ${row.id} AND lease_expires_at = ${lease}
+          RETURNING id`;
+        await noteFailure(tx, row.destination_id, result.detail ?? "Delivery failed", {
+          terminal: false,
+          quietMs: this.cfg.incidentQuietMs,
+        });
       }
       return updated.length;
     });

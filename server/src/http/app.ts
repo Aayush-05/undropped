@@ -3,6 +3,8 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/sql.js";
 import { ingestRoutes } from "./ingest.js";
 import { adminRoutes } from "./adminApi.js";
+import { simulatorRoutes } from "./simulators.js";
+import { uiRoutes } from "./uiApi.js";
 
 /**
  * HTTP server: ingestion + admin API. The delivery engine is deliberately
@@ -69,6 +71,8 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
 
   ingestRoutes(app, db, cfg);
   adminRoutes(app, db, cfg);
+  simulatorRoutes(app, db);
+  uiRoutes(app, db, cfg);
 
   return app;
 }

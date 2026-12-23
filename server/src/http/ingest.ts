@@ -3,10 +3,14 @@ import type { Config } from "../config.js";
 import type { Db } from "../db/sql.js";
 import { uuidv7 } from "../db/ids.js";
 import { inferEventType, matchesFilter, redactHeaders } from "../ingest/classify.js";
+
 /**
- * Durable ingestion. The 202 acknowledgement is only sent after the
- * transaction inserting the event AND its delivery rows has committed —
- * an accepted event is stored, regardless of what happens next.
+ * Durable ingestion. `acceptEvent` is THE acceptance path — the HTTP
+ * route and the playground both use it, so synthetic and provider
+ * traffic pass through identical persistence and fan-out. The 202 is
+ * only sent after the transaction inserting the event AND its delivery
+ * rows has committed — an accepted event is stored, regardless of what
+ * happens next.
  *
  * Duplicate POSTs are distinct events (idempotency is the receiver's
  * job); retry/replay duplicates are the consumer's job via
@@ -17,11 +21,48 @@ import { inferEventType, matchesFilter, redactHeaders } from "../ingest/classify
  * is a single function instance per region.
  */
 
-export function ingestRoutes(
-  app: FastifyInstance,
+export interface AcceptedEvent {
+  eventId: string;
+  deliveries: number;
+}
+
+export async function acceptEvent(
   db: Db,
-  cfg: Config,
-): void {
+  endpoint: { id: string; name: string },
+  payload: unknown,
+  headers: Record<string, string | string[] | undefined>,
+): Promise<AcceptedEvent> {
+  const type = inferEventType(headers, payload);
+  const storedHeaders = redactHeaders(headers);
+  const payloadBytes = Buffer.byteLength(JSON.stringify(payload));
+  const eventId = uuidv7();
+
+  const deliveryCount = await db.begin(async (tx) => {
+    await tx`
+      INSERT INTO events (id, endpoint_id, type, source, headers, payload, payload_bytes)
+      VALUES (${eventId}, ${endpoint.id}, ${type}, ${endpoint.name},
+              ${JSON.stringify(storedHeaders)}::jsonb, ${JSON.stringify(payload)}::jsonb,
+              ${payloadBytes})`;
+
+    const destinations = await tx<{ id: string; event_filter: string | null }[]>`
+      SELECT id, event_filter FROM destinations WHERE paused = false`;
+
+    let count = 0;
+    for (const dest of destinations) {
+      if (!matchesFilter(dest.event_filter, type)) continue;
+      await tx`
+        INSERT INTO deliveries (id, event_id, destination_id, next_attempt_at)
+        VALUES (${uuidv7()}, ${eventId}, ${dest.id}, now())
+        ON CONFLICT (event_id, destination_id) DO NOTHING`;
+      count++;
+    }
+    return count;
+  });
+
+  return { eventId, deliveries: deliveryCount };
+}
+
+export function ingestRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
   const buckets = new Map<string, { windowStart: number; count: number }>();
 
   const overLimit = (ip: string): boolean => {
@@ -54,36 +95,11 @@ export function ingestRoutes(
     if (req.body === undefined || req.body === null) {
       return reply.status(400).send({ error: "Request body is required." });
     }
-    const payload = req.body as unknown;
-    const payloadBytes = Buffer.byteLength(JSON.stringify(payload));
 
-    const type = inferEventType(req.headers, payload);
-    const headers = redactHeaders(req.headers);
-
-    const eventId = uuidv7();
-
-    const deliveryCount = await db.begin(async (tx) => {
-      await tx`
-        INSERT INTO events (id, endpoint_id, type, source, headers, payload, payload_bytes)
-        VALUES (${eventId}, ${endpoint.id}, ${type}, ${endpoint.name},
-                ${JSON.stringify(headers)}::jsonb, ${JSON.stringify(payload)}::jsonb,
-                ${payloadBytes})`;
-
-      const destinations = await tx<{ id: string; event_filter: string | null }[]>`
-        SELECT id, event_filter FROM destinations WHERE paused = false`;
-
-      let count = 0;
-      for (const dest of destinations) {
-        if (!matchesFilter(dest.event_filter, type)) continue;
-        await tx`
-          INSERT INTO deliveries (id, event_id, destination_id, next_attempt_at)
-          VALUES (${uuidv7()}, ${eventId}, ${dest.id}, now())
-          ON CONFLICT (event_id, destination_id) DO NOTHING`;
-        count++;
-      }
-      return count;
+    const accepted = await acceptEvent(db, endpoint, req.body, req.headers);
+    return reply.status(202).send({
+      event_id: accepted.eventId,
+      deliveries: accepted.deliveries,
     });
-
-    return reply.status(202).send({ event_id: eventId, deliveries: deliveryCount });
   });
 }

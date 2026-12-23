@@ -140,50 +140,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       .send({ ...row, headers: maskHeaders(parseJsonbHeaders(row.headers)) });
   });
 
-  app.get("/api/events", async (req) => {
-    const q = z
-      .object({ limit: z.coerce.number().int().min(1).max(200).default(50) })
-      .parse(req.query ?? {});
-    return db`
-      SELECT e.id, e.type, e.source, e.received_at, e.payload_bytes,
-             ep.name AS endpoint,
-             (SELECT json_agg(json_build_object(
-                'id', d.id, 'destination_id', d.destination_id,
-                'destination_name', dest.name, 'status', d.status,
-                'attempt_count', d.attempt_count, 'cycle', d.cycle,
-                'max_attempts', d.max_attempts, 'next_attempt_at', d.next_attempt_at,
-                'last_status_code', d.last_status_code, 'last_error', d.last_error,
-                'delivered_at', d.delivered_at)
-              ORDER BY dest.name)
-              FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
-              WHERE d.event_id = e.id) AS deliveries
-      FROM events e JOIN ingest_endpoints ep ON ep.id = e.endpoint_id
-      ORDER BY e.received_at DESC
-      LIMIT ${q.limit}`;
-  });
-
-  app.get("/api/events/:id", async (req, reply) => {
-    const id = z.string().uuid().parse((req.params as { id: string }).id);
-    const rows = await db`
-      SELECT e.id, e.type, e.source, e.headers, e.payload, e.payload_bytes,
-             e.received_at, ep.name AS endpoint
-      FROM events e JOIN ingest_endpoints ep ON ep.id = e.endpoint_id
-      WHERE e.id = ${id}`;
-    if (rows.length === 0) {
-      return reply.status(404).send({ error: "Event not found." });
-    }
-    const deliveries = await db`
-      SELECT d.*, dest.name AS destination_name
-      FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
-      WHERE d.event_id = ${id}
-      ORDER BY dest.name`;
-    const attempts = await db`
-      SELECT a.* FROM attempts a
-      JOIN deliveries d ON d.id = a.delivery_id
-      WHERE d.event_id = ${id}
-      ORDER BY a.delivery_id, a.cycle, a.attempt_number`;
-    return { ...rows[0], deliveries, attempts };
-  });
+  // Event listing/detail and all UI-shaped routes live in uiApi.ts.
 
   /**
    * Manual replay — one or many eligible deliveries. A replay starts a

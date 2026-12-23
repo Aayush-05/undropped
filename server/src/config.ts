@@ -24,6 +24,12 @@ export interface Config {
   destinationTimeoutMs: number;
   globalConcurrency: number;
   destinationConcurrency: number;
+  /** An incident resolves after this much quiet with nothing unfinished. */
+  incidentQuietMs: number;
+  /** Public base URL of this server, used to seed simulator destinations. */
+  publicBaseUrl: string;
+  /** Ingest endpoint token used by the playground. */
+  playgroundToken: string;
   /** Claim lease: how long an in-flight delivery is protected from reclaim. */
   leaseMs: number;
   pollIntervalMs: number;
@@ -56,6 +62,9 @@ export function loadConfig(): Config {
     destinationTimeoutMs: num("DESTINATION_TIMEOUT_MS", 5000),
     globalConcurrency: num("GLOBAL_CONCURRENCY", 10),
     destinationConcurrency: num("DESTINATION_CONCURRENCY", 5),
+    incidentQuietMs: num("INCIDENT_QUIET_MS", 60_000),
+    publicBaseUrl: process.env.PUBLIC_BASE_URL ?? "http://localhost:8787",
+    playgroundToken: process.env.PLAYGROUND_ENDPOINT_TOKEN ?? "ep_demo_token",
     leaseMs: num("LEASE_MS", 90_000),
     pollIntervalMs: num("POLL_INTERVAL_MS", 250),
     sweepBatchSize: num("SWEEP_BATCH_SIZE", 50),

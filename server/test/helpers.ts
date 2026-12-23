@@ -23,6 +23,7 @@ process.env.INGEST_PER_MINUTE_PER_IP ??= "1000";
 process.env.LOG_LEVEL ??= "error";
 
 import { createServer, type Server } from "node:http";
+import { expect } from "vitest";
 import postgres from "postgres";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDb, truncateAll, type Db } from "../src/db/sql.js";
@@ -58,6 +59,32 @@ export async function buildTestApp(db: Db, overrides: Partial<Config> = {}) {
   const cfg = { ...loadConfig(), ...overrides };
   const app = await buildApp(db, cfg);
   return { app, cfg };
+}
+
+/** A genuinely listening app — needed when the engine must POST back to
+ *  the server's own simulator routes through real HTTP. */
+export async function buildListeningApp(db: Db, overrides: Partial<Config> = {}) {
+  const { app, cfg } = await buildTestApp(db, overrides);
+  const port = await new Promise<number>((resolve) => {
+    app.server.listen(0, "127.0.0.1", () => {
+      resolve((app.server.address() as { port: number }).port);
+    });
+  });
+  return {
+    app,
+    cfg: { ...cfg, publicBaseUrl: `http://127.0.0.1:${port}` },
+    port,
+    async close() {
+      await app.close();
+    },
+  };
+}
+
+export async function ingestOne(app: App, db: Db, payload: Record<string, unknown> = { type: "payment_intent.succeeded", amount: 100 }): Promise<string> {
+  const token = await seedEndpoint(db);
+  const res = await ingest(app, token, payload);
+  expect(res.status).toBe(202);
+  return res.body.event_id!;
 }
 
 export async function seedEndpoint(db: Db, name = "stripe-prod"): Promise<string> {
