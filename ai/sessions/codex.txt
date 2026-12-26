@@ -318,3 +318,84 @@ The isolated test run passed. The phone check caught a separate issue with fast 
 ## assistant · 2026-12-26T00:39:29.653Z
 
 The deployed search now keeps the full order number. I also verified mobile back navigation, paging past the first 30 events, expanding a large refund payload, and video playback through the final scene. I’m finishing the privacy review of the commit history, screenshots and both chat exports before opening the repo.
+
+## assistant · 2026-12-26T00:40:53.812Z
+
+The sanitized history is on GitHub, still private. I checked all 390 file versions and scanned the 82 historical screenshots. All 28 commits are preserved, and the final files match the reviewed version. I’ll make the repo public now and check the submission links while signed out.
+
+## assistant · 2026-12-26T00:42:08.392Z
+
+The repo is public. I cloned it without credentials and verified both session files against the reviewed copies. The old demo code now returns 401, and the replacement code works. I’ve put it in a private submission draft alongside the live app, repo and video links.
+
+## assistant · 2026-12-26T00:43:03.235Z
+
+**Undropped is submission-ready.** I redesigned the interface, fixed the reliability issues from the audit, deployed the updated product, and recorded the demo.
+
+### Submission links
+
+| Deliverable | Status |
+|---|---|
+| [Live application](https://undropped.vercel.app) | Deployed and verified |
+| [Public GitHub repository](https://github.com/[account]/undropped) | 28 commits, sensitive material removed |
+| [Demo video](https://undropped.vercel.app/demo.mp4) | 90 seconds, captioned |
+| [Product decisions](https://github.com/[account]/undropped/blob/main/PRODUCT.md) | Complete |
+| [Architecture](https://github.com/[account]/undropped/blob/main/ARCHITECTURE.md) | Complete |
+| [AI sessions and notes](https://github.com/[account]/undropped/tree/main/ai) | Both sessions exported and redacted |
+
+### What I verified
+
+- **85/85 automated tests passed.**
+- All 100 production requests were accepted within 3.63 seconds.
+- Automatic recovery worked after HTTP failures and timeouts.
+- Single replay and bulk replay recovered 100 failed deliveries without resending successful ones.
+- Desktop, mobile, keyboard navigation and large payload inspection work.
+- The final production check showed **435 events, 1,305 successful deliveries and zero outstanding failures.**
+
+The repository is public, and I verified access without signing in.
+
+### Two decisions worth knowing
+
+- **Paxel:** Its uploader cannot read your installed OpenCode database format. I used the assignment's explicitly permitted raw-session alternative and documented why.
+- **Video:** The narration generation was blocked, so I used explanatory captions over actual footage of the deployed product.
+
+### Ready to submit
+
+**[Open your prepared submission message](<[local file]>)**
+
+It includes the new private demo access code, all required links and your estimated 6–8 hours of work.
+
+[Download the demo video](<[local file]>)
+
+I haven't sent the submission on your behalf. Keep the hosting services active throughout the 14-day evaluation period.
+
+## user · 2026-12-26T00:44:50.361Z
+
+Can you audit the final deployed version again against the assignment and tell me honestly how much you'd score it now, especially the UI and design? and Demo video looks bit laggy and slow and also GITHUB readme of this project is so plain design that also to your finest level
+
+## assistant · 2026-12-26T00:44:53.520Z
+
+I’ll review the live product against the original rubric, then rework the demo’s pacing and the GitHub README. I’ll check the published results before scoring the submission.
+
+## assistant · 2026-12-26T00:46:00.911Z
+
+The first video was encoded at 12 fps, and several shots held for four to six seconds. I’m capturing the hosted flow again for a shorter 60 fps edit, with closer views of the failed attempt and replay controls.
+
+## user · 2026-12-26T05:50:13.154Z
+
+continue
+
+## assistant · 2026-12-26T05:50:28.455Z
+
+I’m continuing with the live outage check, README artwork and video edit. I’ll keep the product score separate from the presentation improvements.
+
+## assistant · 2026-12-26T05:51:23.040Z
+
+The 100-payment test passed on the live app. The two healthy receivers each delivered 100 payments on their first attempt. I replayed one Orders delivery, then the other 99 together, and verified every ID. The UI made the failed route clear, though the phone incident view gives several zero counts as much space as the action Riya needs.
+
+## assistant · 2026-12-26T05:53:53.213Z
+
+The new cut runs 52 seconds, down from 89.5. It uses real screens from this test, with animated camera moves and a cursor timed to each action. I’ve also built a branded README header and a desktop-and-phone view of the same incident. I’m checking the framing and download size before publishing.
+
+## assistant · 2026-12-26T05:55:49.179Z
+
+The new video is live. I also repeated the assignment’s burst test with 100 separate HTTP requests. All returned 202 in 3.79 seconds, and I matched every ID to a stored event. In a separate test, the healthy apps finished in 56 and 133 milliseconds while the slow app timed out after five seconds and recovered automatically.

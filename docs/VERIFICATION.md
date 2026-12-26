@@ -15,3 +15,10 @@ All test orders were synthetic. The shared sandbox accumulates records. Compare 
 The first HTTP client run stopped on a connection timeout. Its 21 stored requests were retained and delivered. The timed run used a new set of 100 order IDs. These are observations from one deployment, not a throughput or uptime guarantee. Mobile checks used Chrome viewport emulation.
 
 The automated suite uses a disposable PostgreSQL database, HTTP receivers, simulated socket failures and unit tests. Run one suite per test database at a time because setup truncates tables. The final checks passed 73 server tests and 12 web tests, lint, type checking and both builds.
+
+## Repeat run on the deployed build
+
+- The timed HTTP/2 run accepted 100 independent requests in 3.792 seconds. All 100 IDs were distinct and matched stored records. All 300 delivery jobs completed.
+- Inventory timed out after 5,010 ms. Receipts and Orders completed in 56 ms and 133 ms respectively. Inventory succeeded on its next attempt after the receiver was restored.
+- In a separate Playground run, Orders returned 500 twice and then 200 for a single payment. The next batch stored 100 payments in 0.89 seconds. The browser connection dropped during monitoring. On returning five hours later all 100 failed Orders deliveries were still available. After one single replay and one bulk replay, each Orders job was in cycle two. All 200 healthy jobs stayed in cycle one.
+- The 52-second captioned video uses the resulting live screens with edited timing, a guided pointer and close-ups. The five-hour wait is cut. The ingestion URL is hidden.
