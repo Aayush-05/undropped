@@ -2,7 +2,7 @@
 
 **Every event accounted for.**
 
-**Live demo:** https://undropped.vercel.app — access code: `[private]`
+**Live demo:** https://undropped.vercel.app — access code shared separately with the submission
 
 Webhook reliability and recovery infrastructure for engineering teams. External
 providers (Stripe, Shopify, GitHub, anything) POST events to unique ingestion
