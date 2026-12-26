@@ -2,7 +2,7 @@ import postgres from "postgres";
 
 /**
  * Small postgres.js factory. Prepared statements are disabled because the
- * deployed demo connects through Supabase's transaction-mode pooler
+ * deployed demo connects through Neon's transaction-mode pooler
  * (pgbouncer), which does not support them. Dev and tests use the same
  * settings, so behavior never differs between environments.
  */

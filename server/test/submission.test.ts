@@ -186,3 +186,21 @@ it("gives a healthy app a slot behind a larger slow backlog", async () => {
     await app.close();
   }
 });
+
+it("recovers an unmatched event once after a route is added", async () => {
+  const { app } = await buildTestApp(db);
+  const id = await ingestOne(app, db);
+  const route = () =>
+    app.inject({ method: "POST", url: "/api/events/" + id + "/route" });
+  expect((await route()).statusCode).toBe(409);
+  await insertDestination(db, { name: "orders", url: "http://localhost:1111" });
+  const pair = await Promise.all([route(), route()]);
+  expect(pair.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+  expect(await db`select id from deliveries where event_id=${id}`).toHaveLength(
+    1,
+  );
+  expect(
+    (await app.inject("/api/events?status=unmatched")).json(),
+  ).toHaveLength(0);
+  await app.close();
+});

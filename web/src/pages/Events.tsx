@@ -9,6 +9,8 @@ import {
 } from "lucide-react";
 import { useDashboard } from "../components/layout/AppShell";
 import { useLive } from "../api/useLive";
+import { api } from "../api/client";
+import { apiErrorMessage } from "../api/data";
 import type { EventDetail, Page } from "../api/data";
 import {
   AppIcon,
@@ -174,6 +176,8 @@ function Delivery({
   );
 }
 function Inspector({ id }: { id: string }) {
+  const [routing, setRouting] = useState(false);
+  const [routeError, setRouteError] = useState("");
   const detail = useLive<EventDetail>("/api/events/" + encodeURIComponent(id));
   if (detail.loading)
     return (
@@ -213,6 +217,31 @@ function Inspector({ id }: { id: string }) {
             <Link className="action" to="/destinations">
               Review routes
             </Link>
+            <div className="mt-3">
+              <Button
+                size="sm"
+                disabled={routing || detail.stale}
+                onClick={async () => {
+                  setRouting(true);
+                  setRouteError("");
+                  try {
+                    await api.post("/api/events/" + id + "/route");
+                    await detail.refresh();
+                  } catch (err) {
+                    setRouteError(apiErrorMessage(err));
+                  } finally {
+                    setRouting(false);
+                  }
+                }}
+              >
+                {routing ? "Checking routes…" : "Send to matching destinations"}
+              </Button>
+              {routeError && (
+                <p role="alert" className="mt-2">
+                  {routeError}
+                </p>
+              )}
+            </div>
           </div>
         )}
       </section>

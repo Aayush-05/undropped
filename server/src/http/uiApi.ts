@@ -5,7 +5,7 @@ import type { Db } from "../db/sql.js";
 import { redactHeaders } from "../ingest/classify.js";
 import { uuidv7 } from "../db/ids.js";
 import { wakeWorker } from "./sweepTrigger.js";
-import { acceptBatch } from "./ingest.js";
+import { acceptBatch, routeUnmatched } from "./ingest.js";
 import type { DestinationHealth } from "../types.js";
 
 /**
@@ -328,6 +328,24 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
               : null,
         }
       : items;
+  });
+
+  app.post("/api/events/:id/route", async (req, reply) => {
+    const id = z.object({ id: z.string().uuid() }).parse(req.params).id;
+    const count = await routeUnmatched(db, id, cfg);
+    if (count === null)
+      return reply.code(404).send({ error: "Event not found." });
+    if (count < 0)
+      return reply.code(409).send({ error: "This event is already routed." });
+    if (!count)
+      return reply
+        .code(409)
+        .send({
+          error:
+            "No route matches yet. Add a destination with a matching type prefix.",
+        });
+    await wakeWorker(app);
+    return { queued: count };
   });
 
   app.get("/api/events/:id", async (req, reply) => {

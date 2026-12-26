@@ -150,7 +150,7 @@ export function AppShell() {
           </Link>
           <nav aria-label="Workspace">
             {tabs.map(([p, label, Icon]) => (
-              <NavLink key={p} to={p} end>
+              <NavLink key={p} to={p} aria-label={label} end>
                 <Icon size={17} />
                 {label}
                 {p === "/incidents" && t && t.failed > 0 && (

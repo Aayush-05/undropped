@@ -154,7 +154,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       VALUES (${id}, ${body.name.toLowerCase()}, ${body.url},
               ${body.event_filter?.trim() ? body.event_filter.trim() : null},
               ${body.timeout_ms}, ${body.concurrency_limit},
-              ${JSON.stringify(body.headers)}::jsonb)`;
+              ${JSON.stringify(body.headers)}::text::jsonb)`;
     const created = await db<
       DestinationRow[]
     >`SELECT * FROM destinations WHERE id = ${id}`;

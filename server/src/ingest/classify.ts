@@ -1,9 +1,8 @@
 /**
  * Event classification at ingest: an event's type comes from provider
  * headers first (GitHub's x-github-event, Shopify's x-shopify-topic),
- * then from top-level payload keys. Headers with credentials are
- * redacted before storage; per-request HMAC signatures are kept (they
- * are not credentials and are needed to show verification information).
+ * then from top-level payload keys. Credential and signature headers are
+ * redacted before storage.
  */
 
 const TYPE_HEADERS = ["x-github-event", "x-shopify-topic", "x-event-type"];

@@ -25,7 +25,7 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
     logger: {
       level: process.env.LOG_LEVEL ?? "info",
       // No payload contents in logs.
-      redact: ["req.headers.authorization", "req.headers.cookie"],
+      redact: ["req.url", "req.headers.authorization", "req.headers.cookie"],
     },
     bodyLimit: cfg.bodyLimitBytes,
   });

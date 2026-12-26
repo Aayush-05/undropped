@@ -32,38 +32,61 @@ export async function acceptBatch(
     payload_bytes: Buffer.byteLength(JSON.stringify(payload)),
   }));
   return db.begin(async (tx) => {
-    const destinations = await tx<
-      { id: string; url: string; event_filter: string | null }[]
-    >`
-      SELECT id,url,event_filter FROM destinations`;
-    const jobs = events.flatMap((e) =>
-      destinations
-        .filter((d) => {
-          // Only route synthetic traffic to the instance's own receiver paths.
-          const sandbox = ["sim-ok", "sim-slow", "sim-fail"].some(
-            (name) => d.url === cfg.publicBaseUrl + "/simulators/" + name,
-          );
-          if (endpoint.name === "playground" && !sandbox) return false;
-          return matchesFilter(d.event_filter, e.type);
-        })
-        .map((d) => ({
-          id: uuidv7(),
-          event_id: e.id,
-          destination_id: d.id,
-          max_attempts: cfg.maxAttempts,
-        })),
-    );
     await tx`INSERT INTO events(id,endpoint_id,source,batch_id,type,headers,payload,payload_bytes)
       SELECT id,endpoint_id,source,batch_id,type,headers,payload,payload_bytes
       FROM jsonb_to_recordset(${JSON.stringify(events)}::text::jsonb)
         AS r(id uuid,endpoint_id uuid,source text,batch_id uuid,type text,headers jsonb,payload jsonb,payload_bytes int)`;
-    if (jobs.length)
-      await tx`
+    const deliveries = await enqueueMatches(tx, events, cfg);
+    return { eventIds: events.map((e) => e.id), deliveries };
+  });
+}
+
+async function enqueueMatches(
+  tx: import("postgres").TransactionSql<Record<string, unknown>>,
+  events: { id: string; type: string; source: string }[],
+  cfg: Config,
+) {
+  const destinations = await tx<
+    { id: string; url: string; event_filter: string | null }[]
+  >`
+      SELECT id,url,event_filter FROM destinations`;
+  const jobs = events.flatMap((e) =>
+    destinations
+      .filter((d) => {
+        // Only route synthetic traffic to the instance's own receiver paths.
+        const sandbox = ["sim-ok", "sim-slow", "sim-fail"].some(
+          (name) => d.url === cfg.publicBaseUrl + "/simulators/" + name,
+        );
+        if (e.source === "playground" && !sandbox) return false;
+        return matchesFilter(d.event_filter, e.type);
+      })
+      .map((d) => ({
+        id: uuidv7(),
+        event_id: e.id,
+        destination_id: d.id,
+        max_attempts: cfg.maxAttempts,
+      })),
+  );
+  if (jobs.length)
+    await tx`
       INSERT INTO deliveries(id,event_id,destination_id,max_attempts,next_attempt_at)
         SELECT id,event_id,destination_id,max_attempts,now()
         FROM jsonb_to_recordset(${JSON.stringify(jobs)}::text::jsonb)
         AS r(id uuid,event_id uuid,destination_id uuid,max_attempts int)`;
-    return { eventIds: events.map((e) => e.id), deliveries: jobs.length };
+  return jobs.length;
+}
+
+export async function routeUnmatched(db: Db, id: string, cfg: Config) {
+  return db.begin(async (tx) => {
+    // Lock first, then recheck with a fresh statement snapshot after any competing request.
+    const [event] = await tx<
+      { id: string; type: string; source: string }[]
+    >`SELECT id,type,source FROM events WHERE id=${id} FOR UPDATE`;
+    if (!event) return null;
+    const [existing] =
+      await tx`SELECT 1 FROM deliveries WHERE event_id=${id} LIMIT 1`;
+    if (existing) return -1;
+    return enqueueMatches(tx, [event], cfg);
   });
 }
 
