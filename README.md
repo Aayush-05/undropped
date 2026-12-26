@@ -1,23 +1,29 @@
 <p align="center">
-  <img src="docs/readme/banner.png" width="100%" alt="Undropped. Store webhooks once. Replay only what failed.">
+  <picture>
+    <source media="(max-width: 560px)" srcset="docs/readme/banner-mobile.png">
+    <img src="docs/readme/banner.png" width="100%" alt="Undropped. Store webhooks once. Replay only what failed.">
+  </picture>
 </p>
 
 <p align="center">
-  <a href="https://undropped.vercel.app"><img src="docs/readme/launch.png" width="178" alt="Open the app"></a>
+  <a href="https://undropped.vercel.app"><img src="docs/readme/launch.png" width="149" alt="Open the app"></a>
   &nbsp;
-  <a href="https://undropped.vercel.app/demo.mp4"><img src="docs/readme/play.png" width="178" alt="Watch the 52-second demo"></a>
+  <a href="https://undropped.vercel.app/demo.mp4"><img src="docs/readme/play.png" width="149" alt="Watch the 52-second demo"></a>
 </p>
 
 <p align="center">
-  <a href="PRODUCT.md">Product decisions</a> &nbsp; · &nbsp;
-  <a href="ARCHITECTURE.md">Architecture</a> &nbsp; · &nbsp;
-  <a href="docs/VERIFICATION.md">Live tests</a> &nbsp; · &nbsp;
-  <a href="ai/PROMPTS.md">AI sessions and notes</a>
+  <a href="PRODUCT.md">Product</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/VERIFICATION.md">Tests</a> ·
+  <a href="ai/PROMPTS.md">AI&nbsp;notes</a>
 </p>
 
 **A customer paid, but the order never arrived.** Undropped gives a small store one place to trace the payment, see which apps received it and recover the deliveries that failed. The original request and every attempt stay together.
 
-![The hosted demo during an outage. Orders needs 100 replays while email receipts and inventory are healthy. The phone shows the incident and its recovery action.](docs/readme/outage.png)
+<picture>
+  <source media="(max-width: 560px)" srcset="docs/readme/outage-mobile.png">
+  <img src="docs/readme/outage.png" width="100%" alt="Orders needs 100 replays while email receipts and inventory are healthy.">
+</picture>
 
 ## One outage, one recovery decision
 
