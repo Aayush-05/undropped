@@ -399,3 +399,15 @@ The new cut runs 52 seconds, down from 89.5. It uses real screens from this test
 ## assistant · 2026-12-26T05:55:49.179Z
 
 The new video is live. I also repeated the assignment’s burst test with 100 separate HTTP requests. All returned 202 in 3.79 seconds, and I matched every ID to a stored event. In a separate test, the healthy apps finished in 56 and 133 milliseconds while the slow app timed out after five seconds and recovered automatically.
+
+## assistant · 2026-12-26T05:57:16.968Z
+
+I checked the published README on GitHub. The desktop layout works well, but the banner text gets small on a phone and one navigation link wraps mid-label. I’m adjusting those details and running the full video in a fresh Chrome session to measure playback stalls and dropped frames.
+
+## assistant · 2026-12-26T05:58:07.423Z
+
+The full 52-second video played to the end in Chrome with zero buffering stalls and 12 dropped frames out of 3,120. GitHub also served the new mobile artwork correctly at 390 px. I’m putting the score and screen-by-screen findings into a visual review so you can see where I deducted points.
+
+## assistant · 2026-12-26T06:00:15.672Z
+
+One last keyboard check exposed a real issue. If I typed an order number and immediately clicked a matching row already on screen, the delayed search update could clear the selection. I reproduced it twice. I’ll fix that interaction and retest both fast and normal clicks before closing the audit.
