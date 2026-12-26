@@ -1,3 +1,5 @@
+> **Early design notes, 23 December 2026.** This is a record of the build process. For the shipped behavior see [the README](../README.md), [architecture](../ARCHITECTURE.md) and [live checks](VERIFICATION.md).
+
 # Research addendum — hosting verification (2026-12-23)
 
 Verified via pricing comparisons and vendor pages checked Oct–Dec 2026.

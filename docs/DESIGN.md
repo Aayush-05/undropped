@@ -1,3 +1,5 @@
+> **Early design notes, 23 December 2026.** This is a record of the build process. For the shipped behavior see [the README](../README.md), [architecture](../ARCHITECTURE.md) and [live checks](VERIFICATION.md).
+
 # Design system
 
 Defined before any screen was built (`web/src/styles/global.css` is the

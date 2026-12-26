@@ -1,3 +1,5 @@
+> **Early design notes, 23 December 2026.** This is a record of the build process. For the shipped behavior see [the README](../README.md), [architecture](../ARCHITECTURE.md) and [live checks](VERIFICATION.md).
+
 # Research
 
 Reviewed 2026-12-23. Sources are public documentation pages fetched directly;
@@ -11,7 +13,7 @@ Findings are marked **[V]** (verified against the cited source) or **[H]**
 | Provider | Automatic retries | Success means | Timeout | On exhaustion |
 |---|---|---|---|---|
 | Stripe (live mode) | Up to 3 days, exponential backoff | 2xx | not published | Event marked failed; endpoint disabled after 3 days of continuous failure |
-| Shopify | 8 retries over **4 hours** (since Sept 2024; previously 19 over 48h) | 200-series only; 3xx is a failure | 1s connect / 5s total | **Subscription silently removed**; "you might need to recover missing data" |
+| Shopify | 8 retries over **4 hours** (since Sept 2024; previously 19 over 48h) | 200-series only; 3xx is a failure | 1s connect / 5s total | After repeated failures, Admin API subscriptions can be removed. Shopify emails warnings. |
 | GitHub | **None** | 2xx | 10s | Manual redeliver only, and only for 3 days |
 | Svix (sender infra) | 8 attempts over ~27h (immediate, 5s, 5m, 30m, 2h, 5h, 10h, 10h) | 2xx | 30s | `message.attempt.exhausted` operational webhook; endpoint disabled after 5 days of failures |
 
@@ -28,7 +30,7 @@ Sources:
 - Svix — Retry schedule: https://docs.svix.com/retries
 
 **[V] The receiver's margin is shrinking.** Shopify cut its window from 48h to
-4h in 2024, after which it stops sending *and removes the subscription*.
+4h in 2024. Repeated failures can remove subscriptions created through the Admin API.
 GitHub performs zero automatic retries. Stripe gives 3 days but a manual
 resend does not cancel its automatic schedule, so recovery tooling on the
 receiver side must be idempotent and aware of concurrent automatic retries.
@@ -149,7 +151,7 @@ That framing is undropped's differentiating bet.
   undropped's core promise ("every event accounted for"). We queue with
   backoff instead and let bounded per-destination concurrency provide the
   protection.
-- **Shopify-style silent unsubscription.** Never.
+- **Removing routes after failure.** Routes stay in place.
 - **Exactly-once claims.** Never; we document the crash window where the
   destination processed a request but the worker died before recording it.
 - **Competitor layouts, branding, or visual assets.** Principles only.

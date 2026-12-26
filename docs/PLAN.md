@@ -1,3 +1,5 @@
+> **Early design notes, 23 December 2026.** This is a record of the build process. For the shipped behavior see [the README](../README.md), [architecture](../ARCHITECTURE.md) and [live checks](VERIFICATION.md).
+
 # Execution plan
 
 Effort budget: ~10–12 hours total. Each milestone ends with a hard stop for

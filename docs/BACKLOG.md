@@ -1,3 +1,5 @@
+> **Early design notes, 23 December 2026.** This is a record of the build process. For the shipped behavior see [the README](../README.md), [architecture](../ARCHITECTURE.md) and [live checks](VERIFICATION.md).
+
 # Backlog
 
 Minor refinements approved for later work — none block a milestone.
