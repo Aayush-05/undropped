@@ -1,0 +1,320 @@
+## user · 2026-12-25T23:58:44.823Z
+
+
+# Files pasted by the user:
+
+## "Take-home: the missing events Below is a real problem that developers have. Des…": [assignment attachment]
+
+## My request:
+I recently received this assignment a few days ago. I had open code build it, but I want you to see the whole thing if it's good and everything from design to actual product. I mean the actual thing projected built, because I use the GLM 5.3 models. I'm not sure if it's good enough for this, so just see according to the assignment what's pending, what's done, and if the designs and UI and everything is good according to the assignment.
+
+
+## assistant · 2026-12-25T23:58:49.098Z
+
+I’ll read the assignment, run the project, and check the actual screens and workflows against the brief. I’ll separate what works, what’s missing, and what I’d fix before submitting.
+
+## assistant · 2026-12-25T23:59:57.335Z
+
+The live demo opened with the README code. I found a delivery still waiting for its second attempt two days later, while Overview says recovery is succeeding. I’ll trace that through the deployed scheduler and compare it with the local worker. I also got a 404 from the GitHub link when signed out.
+
+## assistant · 2026-12-26T00:01:19.784Z
+
+All 75 tests passed, and my local burst recorded 100 distinct events from 100 requests. I also verified that a healthy receiver got its event while the others failed or timed out. I found a separate UI bug in Playground. Selecting a refund still sent a payment event. I’ll check single and bulk replay next.
+
+## assistant · 2026-12-26T00:03:23.730Z
+
+I replayed one failed delivery and then the remaining 99 locally. All 303 deliveries completed, and the healthy receivers stayed on their original delivery cycle. The UI then called those manual recoveries automatic and showed “Needs intervention” with zero failures. I’m putting the screenshots, code references, and submission checklist into a separate review file so your repo stays unchanged.
+
+## assistant · 2026-12-26T00:04:29.172Z
+
+I also reproduced a case close to Riya’s original problem. A sample payment matched no destinations, yet it appeared under “Delivered.” I’ve flagged that alongside the scheduler issue. I confirmed the GitHub repo is private and found one OpenCode session associated with this project locally, though the repo only contains a placeholder for transcripts.
+
+## assistant · 2026-12-26T00:06:32.418Z
+
+**My honest verdict — Undropped is a promising product, but I wouldn't submit it yet.** GLM 5.3 has built a surprisingly substantial backend. The biggest concern is that some of its claims about reliability don't hold up when you actually use the deployed product.
+
+I reviewed the assignment, inspected the codebase, logged into your live deployment, tested all five screens on desktop and mobile, and ran independent recovery tests against PostgreSQL.
+
+**[Open the complete audit with 25 screenshots, code references and prioritized fixes](<[local review]>)**
+
+## 1. How I would score it
+
+These are my estimates using the assignment's actual evaluation criteria.
+
+| Area | Weight | My assessment |
+|---|---:|---:|
+| Product thinking | 25 | 19/25 |
+| Design and craft | 25 | 16/25 |
+| System design | 20 | 13/20 |
+| AI skills | 20 | 9/20 |
+| Code quality | 10 | 8/10 |
+| **Total** | **100** | **65/100** |
+
+I think this could reach **85+** with focused improvements. You don't need to rebuild it from scratch.
+
+## 2. What's actually working
+
+I independently verified the following.
+
+- **75/75 automated tests passed.**
+- Production build, lint and TypeScript checks passed.
+- 100 concurrent HTTP requests were accepted in 113 milliseconds locally. All 100 were recorded.
+- A healthy receiver received its event while two other receivers failed or timed out.
+- Automatic recovery worked with the local worker.
+- I replayed one failed delivery individually, followed by the remaining 99 in bulk.
+- All 303 deliveries across 101 test events eventually succeeded, without replaying successful destinations.
+
+The transactional storage, retry engine, crash recovery, delivery history and incident grouping demonstrate real engineering work.
+
+## 3. Critical issues before submission
+
+### 🔴 The deployed automatic retry system is failing
+
+This is the most serious finding.
+
+When I opened [your live deployment](https://undropped.vercel.app), an event had been waiting for its second delivery attempt for **more than 50 hours**.
+
+The dashboard was simultaneously telling me that automatic retries were succeeding and no action was needed.
+
+I traced a concrete scheduling bug to [sweepTrigger.ts]([project]/server/src/http/sweepTrigger.ts#L80). It sends a relative delay where QStash expects an absolute Unix timestamp. It also reuses deduplication IDs for identical delays. [Official QStash documentation](https://upstash.com/docs/qstash/api-reference/messages/publish-a-message)
+
+Manual replay also lacks an immediate worker wake-up in the deployed execution model.
+
+**This could cause you to fail the assignment's primary evaluation scenario.**
+
+### 🔴 An event that went nowhere appears as delivered
+
+I submitted a synthetic `payment_intent.succeeded` event locally.
+
+The API returned:
+
+```json
+{
+  "deliveries": 0
+}
+```
+
+The event nevertheless appeared under the **Delivered** filter.
+
+Imagine Riya looking for a customer's missing payment and being told it was delivered when no application received it. That's precisely the uncertainty this assignment asks you to eliminate.
+
+### 🔴 Recovery information is misleading
+
+After I manually replayed 100 failures, the incident screen displayed all of these simultaneously:
+
+- 100 recovered automatically
+- 0 need replay
+- Needs intervention
+- Automatic recovery has stopped
+
+The underlying deliveries succeeded. The presentation of their recovery was incorrect.
+
+### 🟠 Several controls are incomplete
+
+| Issue | What I observed |
+|---|---|
+| Event type dropdown | Selected a refund, received a payment event |
+| Retry button | Permanently disabled in the initial error state |
+| Events list | Overview showed 211 events, but Events stopped at 200 |
+| Playground link | Opens Events without applying its intended search |
+| Mobile event detail | Opening a lower row starts halfway down the detail screen |
+| Attempt history | Six failures followed by replay described as delivered on first attempt |
+| Slow receiver isolation | A healthy request waited 2.35 seconds behind a slow backlog despite free worker capacity |
+
+The assignment explicitly says they will penalize controls that do nothing and misleading information.
+
+## 4. Is the UI good enough?
+
+**Currently, I'd give the visual design 6.5/10.**
+
+It looks professional and restrained. It still feels somewhat like an internal administration tool.
+
+### What I like
+
+- Warm neutral background and rust-orange accent.
+- Consistent typography and monospace identifiers.
+- Sensible use of semantic colors.
+- No unnecessary charts, gradients or decorative elements.
+- Mobile bottom navigation.
+- The incident grouping concept.
+- Clear bulk replay confirmation.
+
+### What needs improvement
+
+| Screen | Rating | Main improvement |
+|---|---:|---|
+| Overview | 6/10 | Stronger hierarchy and better use of empty space |
+| Events | 6.5/10 | Distinguishable events, searchable order references, clearer history |
+| Incidents | 8/10 | Most promising screen, fix contradictory recovery states |
+| Destinations | 6/10 | Improve configuration clarity and actions |
+| Playground | 6.5/10 | Make the failure-to-recovery experience intuitive |
+| Mobile | 7/10 | Improve navigation context, text sizes and touch interactions |
+
+The strongest design opportunity is to make the product feel specifically designed for **someone recovering from an outage**.
+
+For example, the Overview could lead with:
+
+> **12 payments need your attention**
+>
+> Orders API stopped responding 18 minutes ago.  
+> 88 deliveries recovered automatically. 12 still need replay.
+>
+> **Review 12 failed deliveries →**
+
+That gives the user an immediate understanding of the problem, its impact and the next action.
+
+I'd also replace generic simulator names such as `sim-ok` and `sim-fail` with fictional applications such as **Orders API**, **Email Receipts** and **Inventory Sync**. Use realistic fictional order numbers and payment references throughout the demo.
+
+That would make the product much more memorable.
+
+## 5. Assignment completion checklist
+
+| Requirement | Status |
+|---|---|
+| Durable event storage | ✅ Working locally |
+| Automatic outage recovery | 🔴 Deployment issue |
+| Intervention alerts | 🟡 Dashboard only, inaccurate states |
+| Complete event inspection | 🟡 Partial |
+| Individual and bulk replay | 🟡 Local pass, deployed scheduling gap |
+| Multiple independent destinations | 🟡 Basic pass, backlog issue |
+| Server-free playground | 🟡 Functional with incomplete controls |
+| Additional product feature | ✅ Incident grouping |
+| Competitor research | ✅ Present, some claims need correction |
+| Live deployment | ✅ Accessible |
+| GitHub commit history | ✅ 20 commits |
+| GitHub evaluator access | 🔴 Private repository |
+| README.md | 🟡 Present, setup corrections needed |
+| PRODUCT.md | 🟡 Present, needs refinement |
+| ARCHITECTURE.md | 🟡 Present, inaccurate deployment claims |
+| Raw AI sessions | 🔴 Missing from repository |
+| PROMPTS.md | 🟡 Incomplete |
+| Paxel report or documented opt-out | 🔴 Missing |
+| Demo video | ❓ Not supplied |
+| Hours spent | ❓ Not supplied |
+
+### The AI submission is particularly important
+
+This accounts for **20% of your score**.
+
+I found one OpenCode session associated with this project in your local OpenCode database, so there is evidence available to export.
+
+However, your repository's `ai/sessions` folder currently contains only a README.
+
+Your PROMPTS.md primarily contains summarized development logs. The assignment requests actual prompts and your personal reflections, including failed prompts, rewritten prompts and decisions where you overruled AI.
+
+Paxel is optional under the assignment's stated conditions. Document your reason in PROMPTS.md if you decide against using it.
+
+## 6. What I would do next
+
+In this order:
+
+1. **Fix deployed retry scheduling and recovery.**
+2. **Fix incorrect delivery and incident statuses.**
+3. Fix the Playground controls and event pagination.
+4. Improve the Overview, Events and Playground design.
+5. Add realistic fictional business data and searchable order references.
+6. Run the complete evaluation scenario on the deployed version.
+7. Finish the AI evidence, documentation and demo video.
+
+Avoid spending time on dark mode, billing, additional dashboards or a marketing website.
+
+## Final assessment
+
+The project has a good foundation. Incident grouping is a genuinely defensible product decision, and the backend is considerably more sophisticated than the average AI-generated take-home.
+
+The main problem is that OpenCode repeatedly marked milestones as complete while important issues remained undiscovered. Your README even claims full deployed-stack verification, which the current live behavior contradicts.
+
+**Keep the architecture, improve the product experience and independently verify every important guarantee.**
+
+I haven't modified your repository or production data. All destructive and load-testing scenarios were executed against isolated local databases. The full audit contains the screenshots and technical findings for each issue.
+
+## user · 2026-12-26T00:07:50.918Z
+
+Can you go ahead and fix everything you found in the audit, including the UI and design, and make sure the actual deployed product works end to end according to the assignment? I want this to be submission ready. and after all that Demo Video too. but after first fix everything especially UI and design.
+
+
+## assistant · 2026-12-26T00:07:54.998Z
+
+I’ll start with the redesign and the delivery bugs, then test the deployed product end to end. I’ll record the demo only after the live recovery flow passes. I’ll keep the submission materials separate from anything that needs your own account or personal reflection.
+
+## assistant · 2026-12-26T00:09:24.537Z
+
+I’m making each incident track the deliveries that actually failed. That lets the UI distinguish automatic recovery from manual replay and keeps healthy orders out of the incident count. I’ve also isolated the test database so tests can’t inherit the production connection.
+
+## user · 2026-12-26T00:10:31.035Z
+
+Your GitHub repo is private and the README contains the live demo code. How should I handle evaluator access? Making it public would expose the full history and any committed AI transcripts.
+
+Make it public after checking the history and removing sensitive material
+
+The assignment asks for personal AI records. I can prepare redacted exports locally. Which submission approach do you prefer? Paxel sends excerpts and project data to outside providers.
+
+prepare session i don't mind the paxel thing we can do that after rest of thing is done
+
+## assistant · 2026-12-26T00:10:35.838Z
+
+I’ll rotate the demo code before making the repo public, so the code in the old commits won’t grant access. I’ll also scan the history and redact the session exports. I’ll leave Paxel until the product and demo are finished.
+
+## assistant · 2026-12-26T00:14:03.556Z
+
+All 66 existing server tests passed with the new queue and incident logic. I’m now wiring the redesigned screens to that data, including searchable order references, an explicit “No route” state, and a link from each test send to the exact event or batch.
+
+## assistant · 2026-12-26T00:19:27.906Z
+
+The five screens now use the new layout. Overview shows the route from ingestion to each receiver, and Playground lets you choose success, failure or a slow response for each app. I’m checking the rendered screens at desktop and phone widths, then I’ll run the flows through the browser.
+
+## assistant · 2026-12-26T00:21:39.535Z
+
+The new tests caught a collision in the test helper when it created endpoints rapidly. I fixed that and reran the regression cases. I’m deploying the changes now. For the demo, I’ll use the Sound skill for narration over a recording of the actual hosted app.
+
+## assistant · 2026-12-26T00:24:40.203Z
+
+The redesigned app is live on Vercel. I’ve enabled the recurring recovery check and will now test the hosted app with a failing receiver, a slow receiver, and a burst of 100 separate requests.
+
+## assistant · 2026-12-26T00:26:03.541Z
+
+The short-outage test passed on production. One app returned 500, another timed out, and the healthy app succeeded on its first try. Both failed deliveries recovered automatically. The first burst test hit a client connection timeout, so I’m rerunning it with per-request timing and checking every accepted ID against the stored events.
+
+## assistant · 2026-12-26T00:27:25.597Z
+
+All 100 requests returned 202 within 3.63 seconds. I matched all 100 unique IDs to stored events, and all 300 deliveries completed. The automated suite also passed all 81 tests. I’m recording the live recovery flow now, including a longer outage that needs manual replay.
+
+## assistant · 2026-12-26T00:28:33.084Z
+
+The on-screen “Send 100 events” action stored the batch in 0.67 seconds. I’m letting the Orders API exhaust its retries so I can verify single and bulk replay. Sound blocked the narration clip, so the demo will use on-screen captions to explain the decisions as you watch.
+
+## assistant · 2026-12-26T00:30:54.811Z
+
+The live replay test passed. I restored Orders, replayed one failed delivery, then replayed the remaining 99 from the incident. The incident closed automatically. Production now shows 434 stored events, 1,302 successful deliveries, and no outstanding work.
+
+## user · 2026-12-26T00:31:11.963Z
+
+How many hours of active work should I put in the submission note? The OpenCode session spans about 10½ hours plus this review, but the logs include idle time.
+
+6-8 something at max I'venot spent more time open code session include time when i wasn't working
+
+## assistant · 2026-12-26T00:32:55.491Z
+
+I’ll use your estimate of 6–8 active hours. I also found one remaining gap for events that arrive before a matching route exists. I’m adding a way to deliver those stored events after fixing the route, with a check to prevent double-clicks from creating duplicate jobs.
+
+## user · 2026-12-26T00:33:34.978Z
+
+Paxel’s uploader looks for older OpenCode tables that don’t exist in your installation. It would miss the main build. Docker is also absent. The assignment explicitly allows raw sessions alone with no penalty. Which approach do you want?
+
+whichever is best because im not sure even paxel can sycn two different app session in one and still make it good fine
+
+## assistant · 2026-12-26T00:33:39.057Z
+
+I’ll use both redacted session exports and document the OpenCode compatibility issue in `PROMPTS.md`. That gives reviewers the original build and the follow-up audit. A Codex-only Paxel report would leave out the main build, and the assignment explicitly accepts raw sessions in this case.
+
+## assistant · 2026-12-26T00:35:48.762Z
+
+The captioned demo is deployed. I’m checking playback and the final phone flow in a fresh browser. Two test runs overlapped on the same local database and one timed out, so I’m rerunning the suite against a separate database to verify the result.
+
+## assistant · 2026-12-26T00:37:21.098Z
+
+The isolated test run passed. The phone check caught a separate issue with fast typing. The search field dropped characters from `ORD-82075` as the URL updated. I’ve changed it to keep every keystroke immediately and update the URL after a short pause. I’ll repeat the same check on the deployed build.
+
+## assistant · 2026-12-26T00:39:29.653Z
+
+The deployed search now keeps the full order number. I also verified mobile back navigation, paging past the first 30 events, expanding a large refund payload, and video playback through the final scene. I’m finishing the privacy review of the commit history, screenshots and both chat exports before opening the repo.

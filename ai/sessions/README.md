@@ -1,15 +1,6 @@
-# AI sessions
+# Conversation exports
 
-Raw AI session transcripts are preserved for assessment — none are invented,
-edited, or summarized in place of the original.
+- [OpenCode](opencode.txt) contains the initial project directive, approval rounds, answers to interactive questions, deployment work and post-deployment problems. Sequence numbers are from the local database.
+- [Codex](codex.txt) covers the independent review, changes, hosted validation and submission preparation up to export. Times are UTC. The export necessarily ends before the commit that contains it.
 
-- This project was built with OpenCode (Rune) as the AI harness. The harness
-  stores the complete session transcript locally per session; the raw session
-  file for every milestone is exported here, unedited, before submission.
-- `ai/PROMPTS.md` records the meaningful prompts in dated order, written at
-  the time work happens.
-- Human-authored reflections (what went well, what the AI got wrong, what
-  was overridden) are deliberately left for the author to complete personally
-  — `REFLECTIONS.md` will hold them, authored by the human, not the AI.
-- A `paxel-report.pdf` is not available in this environment; if the
-  assessment platform provides one, it will be placed here untouched.
+These are chat transcripts. I kept the messages in order, including errors and superseded conclusions. I removed credentials, OAuth links, private paths, identifiers and unrelated account details. The exports exclude hidden reasoning, system instructions, binary attachments and tool execution logs. This keeps private machine data and command output out of the public repository. The source databases and session logs were left unchanged.
