@@ -102,7 +102,7 @@ export function EventRow({
   compact,
   onOpen,
 }: {
-  onOpen?: () => void;
+  onOpen?: React.MouseEventHandler<HTMLAnchorElement>;
   ev: EventListItem;
   to: string;
   selected?: boolean;

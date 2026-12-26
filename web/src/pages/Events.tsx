@@ -29,6 +29,7 @@ import { EventListSkeleton, SectionSkeleton } from "../components/ui/Skeleton";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Replay, Wake } from "./Incidents";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { eventParams } from "../lib/eventParams";
 
 function JsonBlock({ title, value }: { title: string; value: unknown }) {
   const [full, expand] = useState(false);
@@ -258,6 +259,7 @@ export function EventsPage() {
     dest = params.get("destination") ?? "",
     status = params.get("status") ?? "all";
   const input = useRef<HTMLInputElement>(null);
+  const searchTimer = useRef<number>();
   // Navigation can be deferred. Keep keystrokes synchronous, then commit one URL per pause.
   const [search, setSearch] = useState(q);
   const [previousQuery, setPreviousQuery] = useState(q);
@@ -267,16 +269,11 @@ export function EventsPage() {
   }
   useEffect(() => {
     if (search === q) return;
-    const timer = window.setTimeout(() => {
-      const next = new URLSearchParams(params);
-      next.delete("cursor");
-      next.delete("id");
-      if (search) next.set("q", search);
-      else next.delete("q");
-      set(next, { replace: true, preventScrollReset: true });
+    searchTimer.current = window.setTimeout(() => {
+      set(eventParams(params, search), { replace: true, preventScrollReset: true });
     }, 220);
-    return () => window.clearTimeout(timer);
-  }, [search, q, id, params, set]);
+    return () => window.clearTimeout(searchTimer.current);
+  }, [search, q, params, set]);
   const desktop = useMediaQuery("(min-width: 960px)");
   const smallDetail = !!id && !desktop;
   const qs = new URLSearchParams({ paged: "1", limit: "30", status });
@@ -448,14 +445,16 @@ export function EventsPage() {
                   </div>
                 </div>
                 {page.data.items.map((e) => {
-                  const p = new URLSearchParams(params);
-                  p.set("id", e.id);
+                  const p = eventParams(params, search, e.id);
                   return (
                     <EventRow
                       key={e.id}
                       ev={e}
                       compact
-                      onOpen={() => {
+                      onOpen={(click) => {
+                        if (!click.metaKey && !click.ctrlKey && !click.shiftKey && !click.altKey) {
+                          window.clearTimeout(searchTimer.current);
+                        }
                         scroll.current = window.scrollY;
                       }}
                       to={"/events?" + p.toString()}
