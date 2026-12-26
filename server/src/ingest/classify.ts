@@ -18,7 +18,11 @@ export function inferEventType(
     const value = Array.isArray(v) ? v[0] : v;
     if (typeof value === "string" && value.trim()) return value.trim();
   }
-  if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+  if (
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload)
+  ) {
     for (const key of TYPE_PAYLOAD_KEYS) {
       const v = (payload as Record<string, unknown>)[key];
       if (typeof v === "string" && v.trim()) return v.trim();
@@ -41,7 +45,17 @@ export function redactHeaders(
   for (const [key, value] of Object.entries(headers)) {
     const lower = key.toLowerCase();
     const v = Array.isArray(value) ? value.join(", ") : (value ?? "");
-    out[lower] = REDACTED_HEADERS.has(lower) ? "[redacted]" : v.slice(0, 512);
+    if (
+      /^(x-vercel-|x-forwarded-|x-real-ip|forwarded|cf-connecting-ip)/.test(
+        lower,
+      )
+    )
+      continue;
+    out[lower] =
+      REDACTED_HEADERS.has(lower) ||
+      /secret|key|token|signature|cookie|auth/i.test(lower)
+        ? "[redacted]"
+        : v.slice(0, 512);
   }
   return out;
 }

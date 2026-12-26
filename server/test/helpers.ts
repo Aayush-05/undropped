@@ -6,7 +6,18 @@
  * destination servers — no database mocks anywhere in this suite.
  */
 
-process.env.DATABASE_URL ??= "postgres://localhost:5432/undropped_test";
+// Never inherit the application URL. These tests truncate their database.
+const url = new URL(
+  process.env.TEST_DATABASE_URL ?? "postgres://localhost:5432/undropped_test",
+);
+if (
+  !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
+  !/^\/undropped_test(?:_[a-z0-9_]+)?$/.test(url.pathname) ||
+  url.search
+) {
+  throw new Error("Use an isolated localhost undropped_test database.");
+}
+process.env.DATABASE_URL = url.href;
 // Tests deliver to local servers; the private-host allowance is the
 // documented local-dev mode. SSRF guard behavior is separately tested
 // with it disabled (ssrf.test.ts).
@@ -41,9 +52,9 @@ let dbSingleton: Db | null = null;
 /** Bootstraps the test database once per run and returns a live client. */
 export async function testDb(): Promise<Db> {
   if (dbSingleton) return dbSingleton;
-  const admin = postgres("postgres://localhost:5432/postgres", { max: 1 });
+  const admin = postgres(new URL("/postgres", TEST_URL).href, { max: 1 });
   try {
-    await admin`CREATE DATABASE undropped_test`;
+    await admin`CREATE DATABASE ${admin(url.pathname.slice(1))}`;
   } catch {
     // Already exists.
   }
@@ -64,16 +75,20 @@ export async function buildTestApp(db: Db, overrides: Partial<Config> = {}) {
 /** A genuinely listening app — needed when the engine must POST back to
  *  the server's own simulator routes through real HTTP. Binds dual-stack
  *  so `localhost` works through the custom validated lookup path. */
-export async function buildListeningApp(db: Db, overrides: Partial<Config> = {}) {
+export async function buildListeningApp(
+  db: Db,
+  overrides: Partial<Config> = {},
+) {
   const { app, cfg } = await buildTestApp(db, overrides);
   const port = await new Promise<number>((resolve) => {
     app.server.listen(0, "::", () => {
       resolve((app.server.address() as { port: number }).port);
     });
   });
+  cfg.publicBaseUrl = `http://localhost:${port}`;
   return {
     app,
-    cfg: { ...cfg, publicBaseUrl: `http://localhost:${port}` },
+    cfg,
     port,
     async close() {
       await app.close();
@@ -81,16 +96,26 @@ export async function buildListeningApp(db: Db, overrides: Partial<Config> = {})
   };
 }
 
-export async function ingestOne(app: App, db: Db, payload: Record<string, unknown> = { type: "payment_intent.succeeded", amount: 100 }): Promise<string> {
+export async function ingestOne(
+  app: App,
+  db: Db,
+  payload: Record<string, unknown> = {
+    type: "payment_intent.succeeded",
+    amount: 100,
+  },
+): Promise<string> {
   const token = await seedEndpoint(db);
   const res = await ingest(app, token, payload);
   expect(res.status).toBe(202);
   return res.body.event_id!;
 }
 
-export async function seedEndpoint(db: Db, name = "stripe-prod"): Promise<string> {
+export async function seedEndpoint(
+  db: Db,
+  name = "stripe-prod",
+): Promise<string> {
   const id = uuidv7();
-  const token = `ep_test_${id.slice(0, 12)}`;
+  const token = `ep_test_${id}`;
   await db`
     INSERT INTO ingest_endpoints (id, token, name)
     VALUES (${id}, ${token}, ${name})`;
@@ -121,7 +146,10 @@ export async function ingest(
   token: string,
   payload: unknown,
   headers: Record<string, string> = {},
-): Promise<{ status: number; body: { event_id?: string; deliveries?: number; error?: string } }> {
+): Promise<{
+  status: number;
+  body: { event_id?: string; deliveries?: number; error?: string };
+}> {
   const res = await app.inject({
     method: "POST",
     url: `/ingest/${token}`,
@@ -130,13 +158,21 @@ export async function ingest(
   });
   return {
     status: res.statusCode,
-    body: res.json() as { event_id?: string; deliveries?: number; error?: string },
+    body: res.json() as {
+      event_id?: string;
+      deliveries?: number;
+      error?: string;
+    },
   };
 }
 
 export interface DestHandle {
   url: string;
-  requests: Array<{ headers: Record<string, string | string[] | undefined>; body: string; at: number }>;
+  requests: Array<{
+    headers: Record<string, string | string[] | undefined>;
+    body: string;
+    at: number;
+  }>;
   setMode(mode: { status?: number; delayMs?: number }): void;
   close(): Promise<void>;
 }
@@ -145,7 +181,10 @@ export interface DestHandle {
 export async function startDestination(
   initial: { status?: number; delayMs?: number } = {},
 ): Promise<DestHandle> {
-  const state = { status: initial.status ?? 200, delayMs: initial.delayMs ?? 0 };
+  const state = {
+    status: initial.status ?? 200,
+    delayMs: initial.delayMs ?? 0,
+  };
   const requests: DestHandle["requests"] = [];
 
   const server: Server = createServer((req, res) => {
@@ -199,7 +238,9 @@ export async function drive(
   for (;;) {
     if (await cond()) return;
     if (Date.now() > deadline) {
-      throw new Error("drive() timed out waiting for the engine to make progress");
+      throw new Error(
+        "drive() timed out waiting for the engine to make progress",
+      );
     }
     for (const e of engines) {
       await e.sweepOnce();
@@ -225,12 +266,22 @@ export async function waitFor(
 export async function deliveriesForEvent(
   db: Db,
   eventId: string,
-): Promise<Array<{
-  id: string; destination_id: string; status: string; attempt_count: number;
-  cycle: number; next_attempt_at: Date | null; last_status_code: number | null;
-  last_error: string | null; max_attempts: number; claimed_at: Date | null;
-  lease_expires_at: Date | null; delivered_at: Date | null;
-}>> {
+): Promise<
+  Array<{
+    id: string;
+    destination_id: string;
+    status: string;
+    attempt_count: number;
+    cycle: number;
+    next_attempt_at: Date | null;
+    last_status_code: number | null;
+    last_error: string | null;
+    max_attempts: number;
+    claimed_at: Date | null;
+    lease_expires_at: Date | null;
+    delivered_at: Date | null;
+  }>
+> {
   return db`
     SELECT id, destination_id, status, attempt_count, cycle, next_attempt_at,
            last_status_code, last_error, max_attempts,
@@ -241,7 +292,16 @@ export async function deliveriesForEvent(
 export async function attemptsFor(
   db: Db,
   deliveryId: string,
-): Promise<Array<{ attempt_number: number; cycle: number; outcome: string; status_code: number | null; latency_ms: number | null; detail: string | null }>> {
+): Promise<
+  Array<{
+    attempt_number: number;
+    cycle: number;
+    outcome: string;
+    status_code: number | null;
+    latency_ms: number | null;
+    detail: string | null;
+  }>
+> {
   return db`
     SELECT attempt_number, cycle, outcome, status_code, latency_ms, detail
     FROM attempts WHERE delivery_id = ${deliveryId}

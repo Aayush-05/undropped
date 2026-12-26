@@ -13,3 +13,5 @@ tmp/
 .neon
 .vercel
 .env*
+*.tsbuildinfo
+!.env.example

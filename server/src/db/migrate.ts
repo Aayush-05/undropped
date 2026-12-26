@@ -12,7 +12,7 @@ import { loadEnvFile } from "../config.js";
 const MIGRATION_LOCK_KEY = 7612024;
 
 export async function runMigrations(databaseUrl: string): Promise<void> {
-  const db = createDb(databaseUrl);
+  const db = createDb(databaseUrl, { max: 1 });
   const dir = join(import.meta.dirname, "../../migrations");
   if (!existsSync(dir)) throw new Error(`migrations dir not found: ${dir}`);
 
@@ -24,7 +24,9 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
     )`;
 
     const applied = new Set(
-      (await db<{ name: string }[]>`SELECT name FROM _migrations`).map((r) => r.name),
+      (await db<{ name: string }[]>`SELECT name FROM _migrations`).map(
+        (r) => r.name,
+      ),
     );
     const files = readdirSync(dir)
       .filter((f) => f.endsWith(".sql"))
@@ -51,7 +53,10 @@ export async function runMigrations(databaseUrl: string): Promise<void> {
 }
 
 // CLI entry (npm run migrate).
-if (process.argv[1] && import.meta.dirname + "/migrate.js" === process.argv[1]) {
+if (
+  process.argv[1] &&
+  import.meta.dirname + "/migrate.js" === process.argv[1]
+) {
   loadEnvFile();
   await runMigrations(
     process.env.DATABASE_URL ?? "postgres://localhost:5432/undropped_dev",

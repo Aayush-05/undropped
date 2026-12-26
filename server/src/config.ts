@@ -81,7 +81,7 @@ export function loadConfig(): Config {
     destinationTimeoutMs: num("DESTINATION_TIMEOUT_MS", 5000),
     globalConcurrency: num("GLOBAL_CONCURRENCY", 10),
     destinationConcurrency: num("DESTINATION_CONCURRENCY", 5),
-    incidentQuietMs: num("INCIDENT_QUIET_MS", 60_000),
+    incidentQuietMs: num("INCIDENT_QUIET_MS", 8_000),
     publicBaseUrl: process.env.PUBLIC_BASE_URL ?? "http://localhost:8787",
     playgroundToken: process.env.PLAYGROUND_ENDPOINT_TOKEN ?? "ep_demo_token",
     leaseMs: num("LEASE_MS", 90_000),

@@ -1,9 +1,13 @@
+import { wakeWorker } from "./sweepTrigger.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import type { Db } from "../db/sql.js";
 import { uuidv7 } from "../db/ids.js";
-import { assertSafeDestinationUrl, UnsafeDestinationError } from "../engine/ssrf.js";
+import {
+  assertSafeDestinationUrl,
+  UnsafeDestinationError,
+} from "../engine/ssrf.js";
 
 /**
  * Admin API — used by the dashboard (M4) and the test suite.
@@ -47,10 +51,16 @@ const ReplayRequest = z
     ids: z.array(z.string().uuid()).max(500).optional(),
     event_id: z.string().uuid().optional(),
     destination_id: z.string().uuid().optional(),
-    statuses: z.array(z.enum(["failed", "awaiting_retry"])).nonempty().optional(),
+    statuses: z
+      .array(z.enum(["failed", "awaiting_retry"]))
+      .nonempty()
+      .optional(),
   })
   .refine(
-    (v) => v.ids !== undefined || v.event_id !== undefined || v.destination_id !== undefined,
+    (v) =>
+      v.ids !== undefined ||
+      v.event_id !== undefined ||
+      v.destination_id !== undefined,
     { message: "Provide ids, event_id or destination_id." },
   );
 
@@ -74,7 +84,8 @@ interface DestinationRow {
 }
 
 function parseJsonbHeaders(value: unknown): Record<string, string> {
-  if (typeof value === "string") return JSON.parse(value) as Record<string, string>;
+  if (typeof value === "string")
+    return JSON.parse(value) as Record<string, string>;
   return (value ?? {}) as Record<string, string>;
 }
 
@@ -99,9 +110,37 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       });
     }
     const body = parsed.data;
+    if (body.concurrency_limit > cfg.destinationConcurrency)
+      return reply
+        .status(400)
+        .send({ error: "Exceeds the per-app worker limit." });
 
+    if (
+      cfg.demoAccessCode &&
+      (!["sim-ok", "sim-fail", "sim-slow"].some(
+        (name) => body.url === cfg.publicBaseUrl + "/simulators/" + name,
+      ) ||
+        Object.keys(body.headers).length)
+    ) {
+      return reply
+        .status(400)
+        .send({ error: "Choose a built-in receiver for this demo." });
+    }
+    if (
+      (
+        await db`SELECT 1 FROM destinations WHERE name=${body.name.toLowerCase()}`
+      ).length
+    )
+      return reply
+        .status(409)
+        .send({
+          error: "This name is taken. Choose another destination name.",
+        });
     try {
-      await assertSafeDestinationUrl(body.url, cfg.allowPrivateDestinationHosts);
+      await assertSafeDestinationUrl(
+        body.url,
+        cfg.allowPrivateDestinationHosts,
+      );
     } catch (err) {
       if (err instanceof UnsafeDestinationError) {
         return reply.status(400).send({ error: err.message });
@@ -116,7 +155,9 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
               ${body.event_filter?.trim() ? body.event_filter.trim() : null},
               ${body.timeout_ms}, ${body.concurrency_limit},
               ${JSON.stringify(body.headers)}::jsonb)`;
-    const created = await db<DestinationRow[]>`SELECT * FROM destinations WHERE id = ${id}`;
+    const created = await db<
+      DestinationRow[]
+    >`SELECT * FROM destinations WHERE id = ${id}`;
     const row = created[0];
     return reply
       .status(201)
@@ -154,7 +195,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
                 lease_expires_at = NULL,
                 updated_at = now()
             WHERE id = ANY(${body.ids}::uuid[])
-              AND status IN ('failed', 'awaiting_retry')
+              AND status = ANY(${statuses}::delivery_status[])
             RETURNING id`
         : await db`
             UPDATE deliveries
@@ -170,11 +211,15 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
               AND status = ANY(${statuses}::delivery_status[])
             RETURNING id`;
 
+    if (rows.length) await wakeWorker(app);
     return { replayed: rows.length };
   });
 
   app.post("/api/deliveries/:id/replay", async (req, reply) => {
-    const id = z.string().uuid().parse((req.params as { id: string }).id);
+    const id = z
+      .string()
+      .uuid()
+      .parse((req.params as { id: string }).id);
     const rows = await db`
       UPDATE deliveries
       SET status = 'pending'::delivery_status,
@@ -192,6 +237,7 @@ export function adminRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
           "Delivery is not eligible for replay — only failed or awaiting-retry deliveries can be replayed.",
       });
     }
+    await wakeWorker(app);
     return { replayed: 1 };
   });
 }

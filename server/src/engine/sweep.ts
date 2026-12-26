@@ -3,7 +3,11 @@ import type { Db } from "../db/sql.js";
 import { uuidv7 } from "../db/ids.js";
 import { deliver } from "./deliver.js";
 import { backoffDelayMs, parseRetryAfter } from "./retry.js";
-import { noteFailure, noteSuccess, resolveQuietIncidents } from "./incidents.js";
+import {
+  noteFailure,
+  noteSuccess,
+  resolveQuietIncidents,
+} from "./incidents.js";
 
 /**
  * The delivery engine — one transport-agnostic core with two drivers:
@@ -21,10 +25,8 @@ import { noteFailure, noteSuccess, resolveQuietIncidents } from "./incidents.js"
  * - Expired leases are reclaimed: back to awaiting_retry (or terminal
  *   failed if the final attempt was in flight), with their stale
  *   in_progress attempt marked 'interrupted'.
- * - Per-destination concurrency is enforced in-process; a saturated
- *   destination's claimed rows are released immediately so healthy
- *   destinations are never starved. Slow destinations cannot consume
- *   global capacity beyond their per-destination share.
+ * - Rank before limiting. A short transaction lock makes the capacity
+ *   check consistent across simultaneous serverless invocations.
  */
 
 export interface SweepStats {
@@ -49,13 +51,11 @@ interface ClaimedRow {
   dest_url: string;
   dest_headers: Record<string, string> | null;
   dest_timeout_ms: number;
-  dest_concurrency: number;
+  incident_id: string | null;
   payload: unknown;
 }
 
 export class DeliveryEngine {
-  private destInFlight = new Map<string, number>();
-  private globalInFlight = 0;
   private executions = new Set<Promise<void>>();
 
   constructor(
@@ -64,11 +64,15 @@ export class DeliveryEngine {
   ) {}
 
   get inFlight(): number {
-    return this.globalInFlight;
+    return this.executions.size;
   }
 
   hasCapacity(): boolean {
-    return this.globalInFlight < this.cfg.globalConcurrency;
+    return this.inFlight < this.cfg.globalConcurrency;
+  }
+
+  async waitForSlot() {
+    if (this.inFlight) await Promise.race(this.executions);
   }
 
   /** Await every execution started by this engine instance. */
@@ -103,145 +107,94 @@ export class DeliveryEngine {
     await resolveQuietIncidents(this.db);
     if (!this.hasCapacity()) return stats;
 
-    const capacity = this.cfg.globalConcurrency - this.globalInFlight;
-    const claimed = await this.claimBatch(Math.min(this.cfg.sweepBatchSize, capacity));
+    const capacity = this.cfg.globalConcurrency - this.inFlight;
+    const claimed = await this.claimBatch(
+      Math.min(this.cfg.sweepBatchSize, capacity),
+    );
     stats.claimed = claimed.length;
 
-    const deferred: Array<{ row: ClaimedRow }> = [];
-    for (const row of claimed) {
-      const destCap = Math.min(row.dest_concurrency, this.cfg.destinationConcurrency);
-      const destRunning = this.destInFlight.get(row.destination_id) ?? 0;
-      if (destRunning >= destCap || !this.hasCapacity()) {
-        deferred.push({ row });
-        continue;
-      }
-      this.startExecution(row, stats);
-    }
-
-    if (deferred.length > 0) {
-      // Released with next_attempt_at untouched: still due, picked up by
-      // the next sweep that has destination capacity.
-      await this.releaseRows(deferred.map((d) => d.row.id));
-      stats.deferred = deferred.length;
-    }
+    for (const row of claimed) this.startExecution(row, stats);
     return stats;
   }
 
-  /** Return in-flight deliveries whose lease expired to the retry pool. */
   async reclaimExpired(): Promise<number> {
-    const reclaimedIds = await this.db`
-      WITH expired AS (
-        SELECT id, attempt_count, max_attempts
-        FROM deliveries
-        WHERE status = 'in_flight' AND lease_expires_at < now()
-        FOR UPDATE SKIP LOCKED
-      )
-      UPDATE deliveries d
-      SET status = CASE WHEN d.attempt_count >= d.max_attempts
-              THEN 'failed'::delivery_status
-              ELSE 'awaiting_retry'::delivery_status END,
-          next_attempt_at = now(),
-          last_error = CASE
-            WHEN d.attempt_count >= d.max_attempts
-              THEN 'Worker lost the claim during the final attempt — delivery marked failed.'
-              ELSE COALESCE(d.last_error, 'Claim expired before an outcome was recorded.') END,
-          claimed_at = NULL,
-          lease_expires_at = NULL,
-          updated_at = now()
-      FROM expired
-      WHERE d.id = expired.id
-      RETURNING d.id`;
-
-    if (reclaimedIds.length > 0) {
-      await this.db`
-        UPDATE attempts a
-        SET outcome = 'interrupted'::attempt_outcome,
-            finished_at = now(),
-            detail = COALESCE(a.detail, 'Worker did not record an outcome before the claim expired.')
-        WHERE a.outcome = 'in_progress'
-          AND a.delivery_id IN (SELECT id FROM deliveries WHERE status <> 'in_flight')`;
-
-      // A final attempt lost to a crash is a terminal failure — the
-      // destination's episode escalates to needing intervention.
-      const reclaimedIdList = reclaimedIds.map((r) => r.id);
-      await this.db`
-        UPDATE incidents i SET
-          status = 'needs_intervention'::incident_status,
-          quiet_until = now() + (${this.cfg.incidentQuietMs}::bigint * interval '1 millisecond'),
-          last_failure_at = now(),
-          last_error = 'Worker lost the claim during the final attempt — delivery marked failed.',
-          updated_at = now()
-        FROM deliveries d
-        WHERE d.id = ANY(${reclaimedIdList}::uuid[])
-          AND i.destination_id = d.destination_id
-          AND i.status <> 'resolved'`;
-    }
-    return reclaimedIds.length;
+    return this.db.begin(async (tx) => {
+      const expired = await tx`
+        UPDATE deliveries SET status=CASE WHEN attempt_count >= max_attempts
+            THEN 'failed'::delivery_status ELSE 'awaiting_retry'::delivery_status END,
+          last_error='Worker stopped before recording the response.',
+          next_attempt_at=CASE WHEN attempt_count >= max_attempts THEN NULL ELSE now() END,
+          claimed_at=NULL, lease_expires_at=NULL, updated_at=now()
+        WHERE id IN (SELECT id FROM deliveries WHERE status='in_flight'
+          AND lease_expires_at < now() ORDER BY id FOR UPDATE SKIP LOCKED)
+        RETURNING id,destination_id,status,last_error`;
+      if (!expired.length) return 0;
+      await tx`UPDATE attempts SET outcome='interrupted',finished_at=now(),
+        detail='Worker did not record an outcome before the lease expired.'
+        WHERE outcome='in_progress' AND delivery_id=ANY(${expired.map((d) => d.id)}::uuid[])`;
+      for (const row of expired.sort((a, b) =>
+        a.destination_id.localeCompare(b.destination_id),
+      )) {
+        await noteFailure(tx, row.destination_id, row.id, row.last_error, {
+          terminal: row.status === "failed",
+          quietMs: this.cfg.incidentQuietMs,
+        });
+      }
+      return expired.length;
+    });
   }
 
   private async claimBatch(limit: number): Promise<ClaimedRow[]> {
-    if (limit <= 0) return [];
-    // The lease is generated here, in application code, so the exact value
-    // stored is the exact value used as the completion fence. (A
-    // now()-based timestamp from Postgres carries microsecond precision
-    // that a JS Date round-trip truncates, and the fence comparison would
-    // silently fail.)
-    const leaseExpiresAt = new Date(Date.now() + this.cfg.leaseMs);
-    const rows = await this.db<ClaimedRow[]>`
-      WITH due AS (
-        SELECT d.id
-        FROM deliveries d
-        JOIN destinations dest ON dest.id = d.destination_id
-        WHERE d.status IN ('pending', 'awaiting_retry')
-          AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now())
-          AND dest.paused = false
-        ORDER BY d.next_attempt_at ASC NULLS FIRST
-        LIMIT ${limit}
-        FOR UPDATE OF d SKIP LOCKED
-      )
-      UPDATE deliveries d
-      SET status = 'in_flight'::delivery_status,
-          claimed_at = now(),
-          lease_expires_at = ${leaseExpiresAt},
-          updated_at = now()
-      FROM due, destinations dest, events e
-      WHERE d.id = due.id AND dest.id = d.destination_id AND e.id = d.event_id
-      RETURNING
-        d.id, d.event_id, d.destination_id, d.attempt_count, d.cycle,
-        d.max_attempts, d.lease_expires_at,
-        dest.url AS dest_url, dest.headers AS dest_headers,
-        dest.timeout_ms AS dest_timeout_ms, dest.concurrency_limit AS dest_concurrency,
-        e.payload AS payload`;
+    const rows = await this.db.begin(async (tx) => {
+      // Serialize slot assignment only. HTTP calls happen after COMMIT.
+      await tx`SELECT pg_advisory_xact_lock(7612025)`;
+      const lease = new Date(Date.now() + this.cfg.leaseMs);
+      return tx<ClaimedRow[]>`
+        WITH running AS (
+          SELECT destination_id,count(*) AS used FROM deliveries
+          WHERE status='in_flight' GROUP BY destination_id
+        ), ranked AS (
+          SELECT d.id, d.next_attempt_at,
+            row_number() OVER(PARTITION BY d.destination_id ORDER BY d.next_attempt_at,d.id) AS slot,
+            least(dest.concurrency_limit,${this.cfg.destinationConcurrency}) - coalesce(r.used,0) AS available
+          FROM deliveries d JOIN destinations dest ON dest.id=d.destination_id
+          LEFT JOIN running r ON r.destination_id=d.destination_id
+          WHERE d.status IN ('pending','awaiting_retry') AND NOT dest.paused
+            AND (d.next_attempt_at IS NULL OR d.next_attempt_at <= now())
+        ), due AS (
+          SELECT d.id FROM deliveries d JOIN ranked r ON d.id=r.id
+          WHERE r.slot <= r.available AND d.status IN ('pending','awaiting_retry')
+          ORDER BY r.slot,r.next_attempt_at,d.id
+          LIMIT greatest(0,least(${limit}::int,${this.cfg.globalConcurrency}::int -
+            (SELECT count(*) FROM deliveries WHERE status='in_flight')))
+          FOR UPDATE OF d SKIP LOCKED
+        )
+        UPDATE deliveries d SET status='in_flight',claimed_at=now(),
+          lease_expires_at=${lease},updated_at=now()
+        FROM due,destinations dest,events e
+        WHERE d.id=due.id AND dest.id=d.destination_id AND e.id=d.event_id
+        RETURNING d.id,d.event_id,d.destination_id,d.attempt_count,d.cycle,
+          d.max_attempts,d.lease_expires_at,d.incident_id,
+          dest.url AS dest_url,dest.headers AS dest_headers,
+          dest.timeout_ms AS dest_timeout_ms,e.payload AS payload`;
+    });
     // postgres.js returns JSONB as strings — parse before use so the
     // payload is delivered verbatim (not double-encoded) and destination
     // headers apply as real headers.
     for (const row of rows) {
-      if (typeof row.payload === "string") row.payload = JSON.parse(row.payload);
+      if (typeof row.payload === "string")
+        row.payload = JSON.parse(row.payload);
       if (typeof row.dest_headers === "string") {
-        row.dest_headers = JSON.parse(row.dest_headers) as Record<string, string>;
+        row.dest_headers = JSON.parse(row.dest_headers) as Record<
+          string,
+          string
+        >;
       }
     }
     return rows;
   }
 
-  private async releaseRows(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.db`
-      UPDATE deliveries
-      SET status = CASE WHEN next_attempt_at IS NULL
-              THEN 'pending'::delivery_status
-              ELSE 'awaiting_retry'::delivery_status END,
-          claimed_at = NULL,
-          lease_expires_at = NULL,
-          updated_at = now()
-      WHERE id = ANY(${ids}::uuid[]) AND status = 'in_flight'`;
-  }
-
   private startExecution(row: ClaimedRow, stats: SweepStats): void {
-    const destKey = row.destination_id;
-    this.globalInFlight++;
-    this.destInFlight.set(destKey, (this.destInFlight.get(destKey) ?? 0) + 1);
-
     const p = (async () => {
       try {
         await this.executeClaimedDelivery(row, stats);
@@ -252,11 +205,6 @@ export class DeliveryEngine {
           `[engine] unexpected error for delivery ${row.id}:`,
           err instanceof Error ? err.message : err,
         );
-      } finally {
-        this.globalInFlight--;
-        const n = (this.destInFlight.get(destKey) ?? 1) - 1;
-        if (n <= 0) this.destInFlight.delete(destKey);
-        else this.destInFlight.set(destKey, n);
       }
     })();
 
@@ -312,12 +260,16 @@ export class DeliveryEngine {
     //    delivery state (fenced by our lease).
     const outcome = result.outcome;
     const exhausted = attempt.attemptNumber >= row.max_attempts;
-    const terminal = outcome === "success" || outcome === "non_retryable" || exhausted;
+    const terminal =
+      outcome === "success" || outcome === "non_retryable" || exhausted;
 
     let nextDelayMs = 0;
     if (!terminal) {
       nextDelayMs = backoffDelayMs(this.cfg, attempt.attemptNumber);
-      const retryAfter = parseRetryAfter(result.retryAfterMs, this.cfg.retryAfterCapMs);
+      const retryAfter = parseRetryAfter(
+        result.retryAfterMs,
+        this.cfg.retryAfterCapMs,
+      );
       if (retryAfter !== null) nextDelayMs = retryAfter;
     }
 
@@ -347,25 +299,35 @@ export class DeliveryEngine {
           WHERE id = ${row.id} AND lease_expires_at = ${lease}
           RETURNING id`;
         // Same transaction: an incident can never disagree with delivery state.
-        await noteSuccess(tx, row.destination_id, this.cfg.incidentQuietMs);
+        if (updated.length && row.incident_id)
+          await noteSuccess(tx, row.id, this.cfg.incidentQuietMs);
       } else if (terminal) {
         updated = await tx`
           UPDATE deliveries
           SET status = 'failed'::delivery_status,
               last_status_code = ${result.statusCode},
-              last_error = ${exhausted
-                ? `Retries exhausted — ${result.detail ?? "no response recorded"}`
-                : result.detail},
+              last_error = ${
+                exhausted
+                  ? `Retries exhausted — ${result.detail ?? "no response recorded"}`
+                  : result.detail
+              },
               next_attempt_at = NULL,
               claimed_at = NULL,
               lease_expires_at = NULL,
               updated_at = now()
           WHERE id = ${row.id} AND lease_expires_at = ${lease}
           RETURNING id`;
-        await noteFailure(tx, row.destination_id, updated[0]?.last_error ?? result.detail ?? "Delivery failed", {
-          terminal: true,
-          quietMs: this.cfg.incidentQuietMs,
-        });
+        if (updated.length)
+          await noteFailure(
+            tx,
+            row.destination_id,
+            row.id,
+            updated[0]?.last_error ?? result.detail ?? "Delivery failed",
+            {
+              terminal: true,
+              quietMs: this.cfg.incidentQuietMs,
+            },
+          );
       } else {
         updated = await tx`
           UPDATE deliveries
@@ -378,10 +340,17 @@ export class DeliveryEngine {
               updated_at = now()
           WHERE id = ${row.id} AND lease_expires_at = ${lease}
           RETURNING id`;
-        await noteFailure(tx, row.destination_id, result.detail ?? "Delivery failed", {
-          terminal: false,
-          quietMs: this.cfg.incidentQuietMs,
-        });
+        if (updated.length)
+          await noteFailure(
+            tx,
+            row.destination_id,
+            row.id,
+            result.detail ?? "Delivery failed",
+            {
+              terminal: false,
+              quietMs: this.cfg.incidentQuietMs,
+            },
+          );
       }
       return updated.length;
     });

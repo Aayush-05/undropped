@@ -7,7 +7,11 @@ import { adminRoutes } from "./adminApi.js";
 import { simulatorRoutes } from "./simulators.js";
 import { uiRoutes } from "./uiApi.js";
 import { accessRoutes } from "./access.js";
-import { makeSweepPublisher, earliestDueMs, verifyQstashSignature } from "./sweepTrigger.js";
+import {
+  makeSweepPublisher,
+  earliestDueMs,
+  verifyQstashSignature,
+} from "./sweepTrigger.js";
 import { DeliveryEngine } from "../engine/sweep.js";
 
 /**
@@ -39,7 +43,7 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
           err instanceof SyntaxError
             ? new Error("Body is not valid JSON.")
             : (err as Error);
-        done(error, undefined);
+        done(Object.assign(error, { statusCode: 400 }), undefined);
       }
     },
   );
@@ -51,7 +55,12 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
       done(null, body as string);
       return;
     }
-    done(new Error("Content-Type must be application/json."), undefined);
+    done(
+      Object.assign(new Error("Content-Type must be application/json."), {
+        statusCode: 415,
+      }),
+      undefined,
+    );
   });
 
   app.register(cookie);
@@ -63,6 +72,8 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
     // Fastify's payload-too-large and bad-JSON errors get precise codes;
     // everything else is generic — no internals leak to clients.
     const statusCode = (err as FastifyError).statusCode;
+    if (err.name === "ZodError")
+      return reply.status(400).send({ error: "Invalid request parameters." });
     if (statusCode === 413) {
       return reply.status(413).send({
         error: `Payload exceeds the ${cfg.bodyLimitBytes} byte limit.`,
@@ -85,61 +96,71 @@ export async function buildApp(db: Db, cfg: Config): Promise<FastifyInstance> {
   accessRoutes(app, cfg.demoAccessCode);
 
   // QStash-triggered sweep (production execution model). The route is
-  // authenticated by Upstash's Ed25519 signature — never by obscurity.
+  // authenticated by Upstash's callback signature — never by obscurity.
   // Registered at both the canonical path and the Vercel-rewritten path
   // so the same code serves local and deployed modes.
   const publisher = makeSweepPublisher(cfg);
-  const engine = new DeliveryEngine(db, cfg);
+  app.decorate("sweepPublisher", publisher);
 
-  const sweepHandler = async (req: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
+  app.post("/api/worker/check", async (_req, reply) => {
+    if (!publisher) return { driver: cfg.sweepTrigger, scheduled: false };
+    const scheduled = await publisher.publishNow();
+    if (!scheduled)
+      return reply
+        .status(503)
+        .send({ error: "Could not wake the worker. Events remain stored." });
+    return { driver: cfg.sweepTrigger, scheduled };
+  });
+  if (publisher && cfg.demoAccessCode) {
+    app.post("/api/worker/setup", async () => ({
+      scheduled: await publisher.ensureSchedule(),
+    }));
+  }
+
+  const sweepHandler = async (
+    req: import("fastify").FastifyRequest,
+    reply: import("fastify").FastifyReply,
+  ) => {
     if (cfg.sweepTrigger === "qstash") {
       const key = cfg.qstashCurrentSigningKey;
-      if (!key) return reply.status(500).send({ error: "Sweep not configured." });
-      const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? "");
+      if (!key)
+        return reply.status(500).send({ error: "Sweep not configured." });
+      const raw =
+        typeof req.body === "string"
+          ? req.body
+          : JSON.stringify(req.body ?? "");
       const sig = req.headers["upstash-signature"] as string | undefined;
-      const verified = verifyQstashSignature(sig, key, cfg.qstashNextSigningKey, raw);
+      const verified = verifyQstashSignature(
+        sig,
+        key,
+        cfg.qstashNextSigningKey,
+        raw,
+      );
       if (!verified.ok) {
         return reply.status(401).send({ error: `Refused: ${verified.reason}` });
       }
     }
 
-    // Run available work within the function's time budget. The engine
-    // processes one concurrency-limited wave at a time; after draining,
-    // loop again to claim the next wave until the queue is empty or the
-    // time budget runs out. Anything left stays in Postgres; the next
-    // wake-up or the janitor claims it.
+    const engine = new DeliveryEngine(db, cfg);
     const started = Date.now();
     let total = 0;
-    for (;;) {
+    // Refill free slots while slow requests are still running.
+    while (Date.now() - started < 45_000) {
       const stats = await engine.sweepOnce();
       total += stats.claimed;
-      if (stats.claimed === 0) break;
-      // Drain the in-flight wave before claiming the next batch —
-      // otherwise the loop breaks on hasCapacity() after one wave.
-      await engine.drain();
-      if (Date.now() - started > 50_000) break;
+      if (!engine.inFlight && !stats.claimed) break;
+      if (engine.inFlight) await engine.waitForSlot();
     }
-
-    // Precise follow-up at the earliest due time, when within horizon.
+    await engine.drain();
     const due = await earliestDueMs(db);
-    if (due !== null && publisher) {
-      await publisher.scheduleNext(due);
+    if (due !== null && publisher && !(await publisher.scheduleNext(due))) {
+      return reply.status(503).send({ error: "Retry scheduling unavailable." });
     }
     return { ok: true, claimed: total };
   };
 
   app.post("/internal/sweep", sweepHandler);
   app.post("/api/internal/sweep", sweepHandler);
-
-  // Ingest and playground sends publish an immediate, deduplicated
-  // wake-up so accepted events are processed within seconds.
-  // IMPORTANT: in the Vercel deployment, the QStash publish must complete
-  // BEFORE the response is sent — the onResponse hook is unreliable in
-  // serverless (the function can freeze after res.end()). The publisher
-  // is exposed on the app instance so route handlers can call it directly.
-  if (publisher) {
-    (app as unknown as { sweepPublisher: unknown }).sweepPublisher = publisher;
-  }
 
   return app;
 }

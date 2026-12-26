@@ -1,0 +1,8 @@
+.env*
+**/.env*
+ai/
+docs/
+*.md
+*.mp4
+server/test/
+**/*.tsbuildinfo

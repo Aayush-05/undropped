@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   buildListeningApp,
   buildTestApp,
-  ingestOne,
   drive,
   ingestOne,
   loadConfig,
@@ -34,7 +33,11 @@ afterEach(async () => {
 });
 
 function engine(overrides: Record<string, unknown> = {}): DeliveryEngine {
-  return new DeliveryEngine(db, { ...loadConfig(), incidentQuietMs: 400, ...overrides });
+  return new DeliveryEngine(db, {
+    ...loadConfig(),
+    incidentQuietMs: 400,
+    ...overrides,
+  });
 }
 
 interface IncidentApi {
@@ -61,8 +64,18 @@ async function incidents(): Promise<IncidentApi[]> {
 
 async function overview(): Promise<{
   incidents: IncidentApi[];
-  totals: { events: number; deliveries: number; delivered: number; failed: number; awaiting: number };
-  destinations: Array<{ name: string; health: string; counts24h: { delivered: number; failed: number } }>;
+  totals: {
+    events: number;
+    deliveries: number;
+    delivered: number;
+    failed: number;
+    awaiting: number;
+  };
+  destinations: Array<{
+    name: string;
+    health: string;
+    counts24h: { delivered: number; failed: number };
+  }>;
 }> {
   const res = await app.inject({ method: "GET", url: "/api/overview" });
   return res.json();
@@ -142,10 +155,14 @@ describe("incident episodes", () => {
     expect(dest.requests.length).toBe(14); // 2 events × 6 attempts + 2 replays
 
     // Quiet passes with nothing unfinished → the episode resolves.
-    await drive([eng], async () => {
-      const list = await incidents();
-      return list.some((i) => i.id === open.id && i.status === "resolved");
-    }, { timeoutMs: 15_000 });
+    await drive(
+      [eng],
+      async () => {
+        const list = await incidents();
+        return list.some((i) => i.id === open.id && i.status === "resolved");
+      },
+      { timeoutMs: 15_000 },
+    );
 
     const resolved = (await incidents()).find((i) => i.id === open.id)!;
     expect(resolved.closedAt).toBeTruthy();
@@ -166,11 +183,15 @@ describe("incident episodes", () => {
 
     // dest-a recovers; its episode resolves while dest-b is still failing.
     a.setMode({ status: 200 });
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM incidents WHERE status = 'resolved'`;
-      return rows[0].n === 1;
-    }, { timeoutMs: 15_000 });
+        return rows[0].n === 1;
+      },
+      { timeoutMs: 15_000 },
+    );
 
     const list = await incidents();
     const aIncident = list.find((i) => i.destinationName === "dest-a")!;
@@ -181,11 +202,15 @@ describe("incident episodes", () => {
     // dest-a fails AGAIN after resolution: a NEW episode, not a reopen.
     a.setMode({ status: 500 });
     await ingestOne(app, db, { type: "t.two" });
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM incidents WHERE destination_id = ${aIncident.destinationId}`;
-      return rows[0].n === 2;
-    }, { timeoutMs: 15_000 });
+        return rows[0].n === 2;
+      },
+      { timeoutMs: 15_000 },
+    );
     const after = await incidents();
     const aEpisodes = after.filter((i) => i.destinationName === "dest-a");
     expect(aEpisodes).toHaveLength(2);
@@ -202,7 +227,10 @@ describe("incident episodes", () => {
 
     await ingestOne(app, db, { type: "order.created" });
     const eng = engine();
-    await drive([eng], async () => (await statusCount(db, "awaiting_retry")) === 1);
+    await drive(
+      [eng],
+      async () => (await statusCount(db, "awaiting_retry")) === 1,
+    );
 
     const ov = await overview();
     const flaky = ov.destinations.find((d) => d.name === "flaky")!;
@@ -260,12 +288,16 @@ describe("playground", () => {
 
     // All events durably stored; sim-ok delivered by the real engine.
     const eng = engine();
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
         WHERE dest.name = 'sim-ok' AND d.status = 'delivered'`;
-      return rows[0].n === 5;
-    }, { timeoutMs: 15_000 });
+        return rows[0].n === 5;
+      },
+      { timeoutMs: 15_000 },
+    );
 
     // sim-fail is failing: its deliveries back off and the incident opens.
     await drive([eng], async () => (await incidents()).length === 1);
@@ -283,25 +315,32 @@ describe("playground", () => {
     });
     expect(modeRes.statusCode).toBe(200);
 
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
         WHERE dest.name = 'sim-fail' AND d.status = 'delivered'`;
-      return rows[0].n === 5;
-    }, { timeoutMs: 20_000 });
+        return rows[0].n === 5;
+      },
+      { timeoutMs: 20_000 },
+    );
 
     // sim-slow times out (150ms timeout vs 300ms delay) and retries.
     // Wait for the in-flight timeouts to actually elapse.
     let slowTimeouts = 0;
-    await waitFor(async () => {
-      const rows = await db<{ n: number }[]>`
+    await waitFor(
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM attempts a
         JOIN deliveries d ON d.id = a.delivery_id
         JOIN destinations dest ON dest.id = d.destination_id
         WHERE dest.name = 'sim-slow' AND a.outcome = 'timeout'`;
-      slowTimeouts = rows[0].n;
-      return slowTimeouts >= 1;
-    }, { timeoutMs: 15_000 });
+        slowTimeouts = rows[0].n;
+        return slowTimeouts >= 1;
+      },
+      { timeoutMs: 15_000 },
+    );
     expect(slowTimeouts).toBeGreaterThanOrEqual(1);
 
     await eng.drain();
@@ -325,8 +364,12 @@ describe("playground", () => {
     expect((res.json() as { sent: number }).sent).toBe(100);
     expect(elapsed).toBeLessThan(10_000);
 
-    const events = await db<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM events`;
-    const deliveries = await db<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM deliveries`;
+    const events = await db<
+      { n: number }[]
+    >`SELECT COUNT(*)::int AS n FROM events`;
+    const deliveries = await db<
+      { n: number }[]
+    >`SELECT COUNT(*)::int AS n FROM deliveries`;
     const held = await db<{ n: number }[]>`
       SELECT COUNT(*)::int AS n FROM deliveries d
       JOIN destinations dest ON dest.id = d.destination_id
@@ -344,18 +387,26 @@ describe("playground", () => {
       url: "/api/playground/send",
       payload: { count: 1 },
     });
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
         WHERE dest.name = 'sim-ok' AND d.status = 'delivered'`;
-      return rows[0].n === 1;
-    }, { timeoutMs: 10_000 });
+        return rows[0].n === 1;
+      },
+      { timeoutMs: 10_000 },
+    );
     await eng.drain();
   });
 
   it("keeps playground traffic isolated to playground event types", async () => {
     await ensurePlayground(db, listen.cfg);
-    await listen.app.inject({ method: "POST", url: "/api/playground/send", payload: { count: 1 } });
+    await listen.app.inject({
+      method: "POST",
+      url: "/api/playground/send",
+      payload: { count: 1 },
+    });
 
     // A non-playground event fans out to a real destination but NOT to
     // the simulators (their event filter is 'playground.').
@@ -387,16 +438,24 @@ describe("playground", () => {
   it("holds needs_intervention until failed deliveries are replayed, then resolves", async () => {
     await ensurePlayground(db, listen.cfg);
     const eng = engine();
-    await listen.app.inject({ method: "POST", url: "/api/playground/send", payload: { count: 1 } });
+    await listen.app.inject({
+      method: "POST",
+      url: "/api/playground/send",
+      payload: { count: 1 },
+    });
     // sim-fail exhausts its retry budget (the fast test schedule makes
     // this seconds, not minutes). sim-slow is still mid-retry.
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM deliveries d
         JOIN destinations dest ON dest.id = d.destination_id
         WHERE dest.name = 'sim-fail' AND d.status = 'failed'`;
-      return rows[0].n >= 1;
-    }, { timeoutMs: 30_000 });
+        return rows[0].n >= 1;
+      },
+      { timeoutMs: 30_000 },
+    );
 
     // Terminal failures keep the episode open even after the quiet period.
     const inc = (await incidents()).find(
@@ -419,13 +478,19 @@ describe("playground", () => {
       method: "POST",
       url: `/api/incidents/${inc.id}/replay`,
     });
-    expect((replayRes.json() as { replayed: number }).replayed).toBeGreaterThanOrEqual(1);
+    expect(
+      (replayRes.json() as { replayed: number }).replayed,
+    ).toBeGreaterThanOrEqual(1);
 
-    await drive([eng], async () => {
-      const rows = await db<{ n: number }[]>`
+    await drive(
+      [eng],
+      async () => {
+        const rows = await db<{ n: number }[]>`
         SELECT COUNT(*)::int AS n FROM incidents WHERE status = 'resolved'`;
-      return rows[0].n > 0;
-    }, { timeoutMs: 30_000 });
+        return rows[0].n > 0;
+      },
+      { timeoutMs: 30_000 },
+    );
     await eng.drain();
 
     const resolved = (await incidents()).find((i) => i.id === inc.id);

@@ -1,6 +1,10 @@
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
+import {
+  lookup as dnsLookup,
+  type LookupAddress,
+  type LookupOptions,
+} from "node:dns";
 import { isIP } from "node:net";
 import { classifyStatus, type OutcomeClass } from "./retry.js";
 import { isPrivateAddress } from "./ssrf.js";
@@ -126,7 +130,11 @@ class DeliveryTimeout extends Error {
 export async function deliver(req: DeliverRequest): Promise<DeliverResult> {
   const parsed = new URL(req.url);
   // IP literals skip the lookup hook — validate them explicitly.
-  if (!req.allowPrivate && isIP(parsed.hostname) && isPrivateAddress(parsed.hostname)) {
+  if (
+    !req.allowPrivate &&
+    isIP(parsed.hostname) &&
+    isPrivateAddress(parsed.hostname)
+  ) {
     return {
       outcome: "non_retryable",
       statusCode: null,
@@ -138,7 +146,7 @@ export async function deliver(req: DeliverRequest): Promise<DeliverResult> {
 
   const started = performance.now();
   const body = JSON.stringify(req.payload);
-  let sawConnected = false;
+  let receivedHeaders = false;
 
   return new Promise<DeliverResult>((resolve) => {
     const finish = (r: DeliverResult) => {
@@ -168,42 +176,44 @@ export async function deliver(req: DeliverRequest): Promise<DeliverResult> {
       },
     };
     const outgoing = lib(requestOptions, (res) => {
-        const chunks: Buffer[] = [];
-        let total = 0;
-        let truncated = false;
-        res.on("data", (c: Buffer) => {
-          total += c.byteLength;
-          if (total <= req.responseCapBytes) chunks.push(c);
-          else {
-            truncated = true;
-            res.destroy();
-          }
+      receivedHeaders = true;
+      const chunks: Buffer[] = [];
+      let total = 0;
+      let truncated = false;
+      res.on("data", (c: Buffer) => {
+        total += c.byteLength;
+        if (total <= req.responseCapBytes) chunks.push(c);
+        else {
+          truncated = true;
+          res.destroy();
+        }
+      });
+      res.on("close", () => {
+        const latencyMs = Math.round(performance.now() - started);
+        const text = Buffer.concat(chunks).toString("utf8");
+        const outcome = classifyStatus(res.statusCode ?? 0);
+        const excerpt = text.replace(/\s+/g, " ").trim().slice(0, DETAIL_MAX);
+        const statusText = res.statusMessage ? ` ${res.statusMessage}` : "";
+        const detail =
+          outcome === "success"
+            ? excerpt
+              ? `${res.statusCode} — ${excerpt}`
+              : `${res.statusCode}`
+            : excerpt
+              ? `HTTP ${res.statusCode}${statusText} — ${excerpt}${truncated ? " …" : ""}`
+              : `HTTP ${res.statusCode}${statusText}`;
+        const retryAfterRaw = res.headers["retry-after"];
+        finish({
+          outcome,
+          statusCode: res.statusCode ?? null,
+          latencyMs,
+          detail,
+          retryAfterMs: Array.isArray(retryAfterRaw)
+            ? (retryAfterRaw[0] ?? null)
+            : (retryAfterRaw ?? null),
         });
-        res.on("close", () => {
-          const latencyMs = Math.round(performance.now() - started);
-          const text = Buffer.concat(chunks).toString("utf8");
-          const outcome = classifyStatus(res.statusCode ?? 0);
-          const excerpt = text.replace(/\s+/g, " ").trim().slice(0, DETAIL_MAX);
-          const statusText = res.statusMessage ? ` ${res.statusMessage}` : "";
-          const detail =
-            outcome === "success"
-              ? excerpt
-                ? `${res.statusCode} — ${excerpt}`
-                : `${res.statusCode}`
-              : excerpt
-                ? `HTTP ${res.statusCode}${statusText} — ${excerpt}${truncated ? " …" : ""}`
-                : `HTTP ${res.statusCode}${statusText}`;
-          const retryAfterRaw = res.headers["retry-after"];
-          finish({
-            outcome,
-            statusCode: res.statusCode ?? null,
-            latencyMs,
-            detail,
-            retryAfterMs: Array.isArray(retryAfterRaw) ? retryAfterRaw[0] ?? null : retryAfterRaw ?? null,
-          });
-        });
-      },
-    );
+      });
+    });
 
     // Belt over the socket timeout: a hard deadline for the whole attempt.
     const finalDeadline = setTimeout(() => {
@@ -214,48 +224,48 @@ export async function deliver(req: DeliverRequest): Promise<DeliverResult> {
       outgoing.destroy(new DeliveryTimeout(req.timeoutMs));
     });
 
-      outgoing.on("error", (err: NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException }) => {
-      const latencyMs = Math.round(performance.now() - started);
-      if (err instanceof DeliveryTimeout) {
+    outgoing.on(
+      "error",
+      (err: NodeJS.ErrnoException & { cause?: NodeJS.ErrnoException }) => {
+        const latencyMs = Math.round(performance.now() - started);
+        if (err instanceof DeliveryTimeout) {
+          finish({
+            outcome: "timeout",
+            statusCode: null,
+            latencyMs,
+            detail: `Destination did not respond within ${req.timeoutMs}ms.`,
+            retryAfterMs: null,
+          });
+          return;
+        }
+        if (
+          receivedHeaders &&
+          (err.code === "ECONNRESET" || err.code === "EPIPE")
+        ) {
+          // The response stream was cut — possibly by our own byte cap; the
+          // response close handler records the observed outcome.
+          return;
+        }
+        if (err.code === "EPRIVATE" || /blocked/.test(err.message)) {
+          finish({
+            outcome: "non_retryable",
+            statusCode: null,
+            latencyMs,
+            detail: `Blocked before send: ${err.message}`,
+            retryAfterMs: null,
+          });
+          return;
+        }
+        const cause = err.cause?.code;
         finish({
-          outcome: "timeout",
+          outcome: "network_error",
           statusCode: null,
           latencyMs,
-          detail: `Destination did not respond within ${req.timeoutMs}ms.`,
+          detail: `Connection failed before a response arrived: ${err.message}${cause ? ` (${cause})` : ""}`,
           retryAfterMs: null,
         });
-        return;
-      }
-      if (sawConnected && (err.code === "ECONNRESET" || err.code === "EPIPE")) {
-        // The response stream was cut — possibly by our own byte cap; the
-        // response close handler records the observed outcome.
-        return;
-      }
-      if (err.code === "EPRIVATE" || /blocked/.test(err.message)) {
-        finish({
-          outcome: "non_retryable",
-          statusCode: null,
-          latencyMs,
-          detail: `Blocked before send: ${err.message}`,
-          retryAfterMs: null,
-        });
-        return;
-      }
-      const cause = err.cause?.code;
-      finish({
-        outcome: "network_error",
-        statusCode: null,
-        latencyMs,
-        detail: `Connection failed before a response arrived: ${err.message}${cause ? ` (${cause})` : ""}`,
-        retryAfterMs: null,
-      });
-    });
-
-    outgoing.on("socket", (socket) => {
-      socket.on("connect", () => {
-        sawConnected = true;
-      });
-    });
+      },
+    );
 
     outgoing.end(body);
   });

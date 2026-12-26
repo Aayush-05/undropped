@@ -2,7 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { Config } from "../config.js";
 import type { Db } from "../db/sql.js";
-import { acceptEvent } from "./ingest.js";
+import { redactHeaders } from "../ingest/classify.js";
+import { uuidv7 } from "../db/ids.js";
+import { wakeWorker } from "./sweepTrigger.js";
+import { acceptBatch } from "./ingest.js";
 import type { DestinationHealth } from "../types.js";
 
 /**
@@ -20,7 +23,9 @@ export interface IncidentCounts {
 
 const SENSITIVE_HEADER_HINTS = ["auth", "key", "secret", "token", "cookie"];
 
-function maskSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+function maskSensitiveHeaders(
+  headers: Record<string, string>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(headers)) {
     out[k] = SENSITIVE_HEADER_HINTS.some((h) => k.toLowerCase().includes(h))
@@ -38,83 +43,50 @@ function iso(v: Date | null | undefined): string | undefined {
   return v instanceof Date ? v.toISOString() : undefined;
 }
 
-async function incidentCounts(
-  db: Db,
-  destinationId: string,
-  openedAt: Date,
-  closedAt: Date | null,
-): Promise<IncidentCounts> {
-  if (closedAt === null) {
-    // Open episode: everything currently unfinished for the destination,
-    // plus everything delivered since the episode opened (recovered).
-    const rows = await db<IncidentCounts[]>`
-      SELECT COUNT(DISTINCT d.event_id)::int AS events,
-             COUNT(*)::int AS deliveries,
-             COUNT(*) FILTER (WHERE d.status = 'delivered')::int AS delivered,
-             COUNT(*) FILTER (WHERE d.status IN ('pending','in_flight','awaiting_retry'))::int AS "awaitingRetry",
-             COUNT(*) FILTER (WHERE d.status = 'failed')::int AS failed
-      FROM deliveries d
-      WHERE d.destination_id = ${destinationId}
-        AND (d.status IN ('failed','pending','in_flight','awaiting_retry')
-             OR d.delivered_at >= ${openedAt})`;
-    return rows[0];
-  }
-  // Resolved episode: frozen window — deliveries with any attempt inside.
-  // Delivered counts those that eventually succeeded (including via a
-  // later replay of this episode): they were affected by it and recovered.
-  const rows = await db<IncidentCounts[]>`
-    SELECT COUNT(DISTINCT d.event_id)::int AS events,
-           COUNT(*)::int AS deliveries,
-           COUNT(*) FILTER (WHERE d.status = 'delivered')::int AS delivered,
-           0 AS "awaitingRetry",
-           COUNT(*) FILTER (WHERE d.status = 'failed')::int AS failed
-    FROM deliveries d
-    WHERE d.destination_id = ${destinationId}
-      AND EXISTS (
-        SELECT 1 FROM attempts a
-        WHERE a.delivery_id = d.id AND a.started_at >= ${openedAt} AND a.started_at <= ${closedAt}
-      )`;
-  return rows[0];
-}
-
-interface IncidentRow {
-  id: string;
-  destination_id: string;
-  destination_name: string;
-  status: "recovering" | "needs_intervention" | "resolved";
-  opened_at: Date;
-  closed_at: Date | null;
-  last_failure_at: Date | null;
-  last_success_at: Date | null;
-  last_error: string | null;
-}
-
-async function incidentList(db: Db): Promise<unknown[]> {
-  const rows = await db<IncidentRow[]>`
-    SELECT i.id, i.destination_id, dest.name AS destination_name, i.status,
-           i.opened_at, i.closed_at, i.last_failure_at, i.last_success_at, i.last_error
-    FROM incidents i JOIN destinations dest ON dest.id = i.destination_id
-    ORDER BY (i.status = 'needs_intervention') DESC,
-             (i.status = 'recovering') DESC,
-             i.opened_at DESC`;
-  const out = [];
-  for (const r of rows) {
-    const counts = await incidentCounts(db, r.destination_id, r.opened_at, r.closed_at);
-    out.push({
-      id: r.id,
-      destinationId: r.destination_id,
-      destinationName: r.destination_name,
-      status: r.status,
-      openedAt: r.opened_at.toISOString(),
-      closedAt: r.closed_at ? r.closed_at.toISOString() : undefined,
-      counts,
-      lastFailure: r.last_failure_at
-        ? { at: r.last_failure_at.toISOString(), reason: r.last_error ?? "Request failed" }
-        : undefined,
-      lastSuccessAt: r.last_success_at ? r.last_success_at.toISOString() : undefined,
-    });
-  }
-  return out;
+async function incidentList(db: Db, activeOnly = false) {
+  const rows = await db`
+    SELECT i.id,i.destination_id,i.status,i.opened_at,i.closed_at,i.last_failure_at,i.last_error,
+      i.last_success_at,s.name,s.paused,
+      count(d.id)::int AS total,
+      count(*) FILTER (WHERE d.status='delivered')::int AS delivered,
+      count(*) FILTER (WHERE d.status='delivered' AND d.cycle>1)::int AS manual,
+      count(*) FILTER (WHERE d.status='failed')::int AS failed,
+      count(*) FILTER (WHERE d.status IN ('pending','awaiting_retry') AND NOT s.paused
+        AND d.next_attempt_at < now()-interval '15 seconds')::int AS overdue,
+      min(d.next_attempt_at) FILTER (WHERE d.status IN ('pending','awaiting_retry')) AS next
+    FROM incidents i JOIN destinations s ON s.id=i.destination_id
+    LEFT JOIN deliveries d ON d.incident_id=i.id
+    WHERE (NOT ${activeOnly} OR i.status <> 'resolved')
+    GROUP BY i.id,s.id ORDER BY (i.status='resolved'),failed DESC,i.opened_at DESC`;
+  return rows.map((r) => ({
+    id: r.id,
+    destination_id: r.destination_id,
+    destinationId: r.destination_id,
+    destinationName: r.name,
+    status:
+      r.status === "resolved"
+        ? "resolved"
+        : r.failed
+          ? "needs_intervention"
+          : "recovering",
+    openedAt: iso(r.opened_at),
+    closedAt: iso(r.closed_at),
+    lastSuccessAt: iso(r.last_success_at),
+    lastFailure: r.last_failure_at
+      ? { at: iso(r.last_failure_at), reason: r.last_error }
+      : undefined,
+    paused: r.paused,
+    nextAt: iso(r.next),
+    counts: {
+      events: r.total,
+      deliveries: r.total,
+      delivered: r.delivered,
+      manual: r.manual,
+      failed: r.failed,
+      awaitingRetry: r.total - r.delivered - r.failed,
+      overdue: r.overdue,
+    },
+  }));
 }
 
 interface DestinationApiRow {
@@ -137,7 +109,7 @@ interface DestinationApiRow {
   last_delivery_at?: Date | null;
 }
 
-async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<unknown[]> {
+async function destinationList(db: Db): Promise<unknown[]> {
   const rows = await db<DestinationApiRow[]>`
     SELECT d.id, d.name, d.url, d.event_filter, d.timeout_ms, d.concurrency_limit,
            d.paused, d.created_at, d.headers,
@@ -152,16 +124,17 @@ async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<un
     FROM destinations d ORDER BY d.created_at`;
 
   return rows.map((r) => {
-    const incident = openIncidents.find((i) => i.destination_id === r.id);
     const health: DestinationHealth = r.paused
       ? "paused"
-      : (r.counts.delivered ?? 0) + (r.counts.in_flight ?? 0) +
-          (r.counts.awaiting_retry ?? 0) + (r.counts.failed ?? 0) ===
-        0
+      : (r.counts.delivered ?? 0) +
+            (r.counts.in_flight ?? 0) +
+            (r.counts.awaiting_retry ?? 0) +
+            (r.counts.failed ?? 0) ===
+          0
         ? "idle"
-        : incident?.status === "needs_intervention"
+        : r.counts.failed
           ? "failing"
-          : incident?.status === "recovering"
+          : r.counts.awaiting_retry
             ? "degraded"
             : "healthy";
     return {
@@ -172,10 +145,13 @@ async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<un
       timeoutMs: r.timeout_ms,
       concurrency: r.concurrency_limit,
       paused: r.paused,
-      headers: maskSensitiveHeaders(parseJson(r.headers) as Record<string, string>),
+      headers: maskSensitiveHeaders(
+        parseJson(r.headers) as Record<string, string>,
+      ),
       health,
       lastDeliveryAt: iso(r.last_delivery_at ?? undefined),
       counts24h: {
+        pending: r.counts.pending ?? 0,
         delivered: r.counts.delivered ?? 0,
         inFlight: r.counts.in_flight ?? 0,
         awaitingRetry: r.counts.awaiting_retry ?? 0,
@@ -187,40 +163,43 @@ async function destinationList(db: Db, openIncidents: IncidentRow[]): Promise<un
 
 const EventQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(200),
+  paged: z.literal("1").optional(),
+  batch: z.string().uuid().optional(),
+  incident: z.string().uuid().optional(),
+  cursor: z
+    .string()
+    .regex(/^\d{16}_[0-9a-f-]{36}$/)
+    .optional(),
   q: z.string().max(120).optional(),
   destination_id: z.string().uuid().optional(),
-  status: z.enum(["all", "delivered", "awaiting", "failed"]).default("all"),
+  status: z
+    .enum([
+      "all",
+      "delivered",
+      "awaiting",
+      "failed",
+      "unmatched",
+      "overdue",
+      "held",
+    ])
+    .default("all"),
 });
 
 export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
   /** Everything the Overview needs in one round-trip. */
   app.get("/api/overview", async () => {
-    const allIncidents = await db<IncidentRow[]>`
-      SELECT i.id, i.destination_id, dest.name AS destination_name, i.status,
-             i.opened_at, i.closed_at, i.last_failure_at, i.last_success_at, i.last_error
-      FROM incidents i JOIN destinations dest ON dest.id = i.destination_id
-      WHERE i.status <> 'resolved'
-      ORDER BY (i.status = 'needs_intervention') DESC, i.opened_at DESC`;
-    const open = allIncidents;
-    const incidentPayload = await Promise.all(
-      open.map(async (r) => ({
-        id: r.id,
-        destinationId: r.destination_id,
-        destinationName: r.destination_name,
-        status: r.status,
-        openedAt: r.opened_at.toISOString(),
-        counts: await incidentCounts(db, r.destination_id, r.opened_at, r.closed_at),
-        lastFailure: r.last_failure_at
-          ? { at: r.last_failure_at.toISOString(), reason: r.last_error ?? "Request failed" }
-          : undefined,
-        lastSuccessAt: r.last_success_at ? r.last_success_at.toISOString() : undefined,
-      })),
-    );
-
-    const destinations = await destinationList(db, open);
-
+    const [incidentPayload, destinations] = await Promise.all([
+      incidentList(db, true),
+      destinationList(db),
+    ]);
     const totals = await db`
       SELECT (SELECT COUNT(*)::int FROM events) AS events,
+             (SELECT count(*)::int FROM events e WHERE NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.event_id=e.id)) AS unmatched,
+             (SELECT count(*)::int FROM deliveries d JOIN destinations dest ON d.destination_id=dest.id
+              WHERE NOT dest.paused AND ((d.status IN ('pending','awaiting_retry') AND d.next_attempt_at<now()-interval '15 seconds')
+              OR (d.status='in_flight' AND d.lease_expires_at<now()))) AS overdue,
+             (SELECT count(*)::int FROM deliveries d JOIN destinations dest ON d.destination_id=dest.id
+              WHERE dest.paused AND d.status IN ('pending','awaiting_retry')) AS held,
              (SELECT COUNT(*)::int FROM deliveries) AS deliveries,
              (SELECT COUNT(*)::int FROM deliveries WHERE status = 'delivered') AS delivered,
              (SELECT COUNT(*)::int FROM deliveries WHERE status = 'in_flight') AS inflight,
@@ -232,9 +211,15 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
 
     return {
       incidents: incidentPayload,
+      sandbox: Boolean(cfg.demoAccessCode),
+      ingestUrl: cfg.publicBaseUrl + "/ingest/" + cfg.playgroundToken,
+      worker: cfg.sweepTrigger,
       destinations,
       totals: {
         events: t.events,
+        unmatched: t.unmatched,
+        overdue: t.overdue,
+        held: t.held,
         deliveries: t.deliveries,
         delivered: t.delivered,
         inFlight: t.inflight,
@@ -248,63 +233,47 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
   app.get("/api/incidents", async () => {
     const list = await incidentList(db);
     return {
-      active: list.filter((i) => (i as { status: string }).status !== "resolved"),
-      resolved: list.filter((i) => (i as { status: string }).status === "resolved"),
+      active: list.filter(
+        (i) => (i as { status: string }).status !== "resolved",
+      ),
+      resolved: list.filter(
+        (i) => (i as { status: string }).status === "resolved",
+      ),
     };
   });
 
   /** Destinations with derived health — the shape the dashboard reads. */
   app.get("/api/destinations", async () => {
-    const open = await db<IncidentRow[]>`
-      SELECT id, destination_id, status, opened_at, closed_at
-      FROM incidents WHERE status <> 'resolved'`;
-    return destinationList(db, open);
+    return destinationList(db);
   });
 
   /** Scoped replay for an episode — failed deliveries only. */
-  app.post("/api/incidents/:id/replay", async (req, reply) => {
-    const id = z.string().uuid().parse((req.params as { id: string }).id);
-    const incidents = await db`
-      SELECT destination_id, status, opened_at, closed_at FROM incidents WHERE id = ${id}`;
-    if (incidents.length === 0) {
-      return reply.status(404).send({ error: "Incident not found." });
-    }
-    const inc = incidents[0] as {
-      destination_id: string;
-      status: string;
-      opened_at: Date;
-      closed_at: Date | null;
-    };
-
-    const rows =
-      inc.status === "resolved"
-        ? await db`
-            UPDATE deliveries d SET
-              status = 'pending'::delivery_status, cycle = cycle + 1, attempt_count = 0,
-              next_attempt_at = now(), claimed_at = NULL, lease_expires_at = NULL,
-              updated_at = now()
-            WHERE d.destination_id = ${inc.destination_id} AND d.status = 'failed'
-              AND EXISTS (SELECT 1 FROM attempts a WHERE a.delivery_id = d.id
-                          AND a.started_at >= ${inc.opened_at}
-                          AND a.started_at <= ${inc.closed_at ?? inc.opened_at})
-            RETURNING d.id`
-        : await db`
-            UPDATE deliveries SET
-              status = 'pending'::delivery_status, cycle = cycle + 1, attempt_count = 0,
-              next_attempt_at = now(), claimed_at = NULL, lease_expires_at = NULL,
-              updated_at = now()
-            WHERE destination_id = ${inc.destination_id} AND status = 'failed'
-            RETURNING id`;
+  app.post("/api/incidents/:id/replay", async (req) => {
+    const id = z
+      .string()
+      .uuid()
+      .parse((req.params as { id: string }).id);
+    const rows = await db`
+      UPDATE deliveries SET status='pending',cycle=cycle+1,attempt_count=0,
+        next_attempt_at=now(),claimed_at=NULL,lease_expires_at=NULL,updated_at=now()
+      WHERE incident_id=${id} AND status='failed' RETURNING id`;
+    if (rows.length) await wakeWorker(app);
     return { replayed: rows.length };
   });
 
   app.get("/api/events", async (req) => {
     const q = EventQuery.parse(req.query ?? {});
+    const [micros, cursorId] = q.cursor?.split("_") ?? [];
+    const needle = "%" + (q.q ?? "") + "%";
     const rows = await db`
       SELECT e.id, e.type, e.source, ep.name AS endpoint, e.received_at, e.payload_bytes,
+             (extract(epoch FROM e.received_at)*1000000)::bigint::text AS micros,
+             coalesce(e.payload->>'order',e.payload->>'order_id',e.payload->>'id') AS reference,
+             e.batch_id, e.payload->>'amount' AS amount,e.payload->>'currency' AS currency,
+             count(*) OVER ()::int AS remaining,
              (SELECT json_agg(json_build_object(
                 'id', d.id, 'destinationId', d.destination_id, 'destinationName', dest.name,
-                'status', d.status, 'attemptCount', d.attempt_count, 'cycle', d.cycle,
+                'status', d.status, 'paused',dest.paused,'attemptCount', d.attempt_count, 'cycle', d.cycle,
                 'maxAttempts', d.max_attempts, 'nextAttemptAt', d.next_attempt_at,
                 'lastStatusCode', d.last_status_code, 'lastError', d.last_error,
                 'deliveredAt', d.delivered_at)
@@ -312,25 +281,35 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
               FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
               WHERE d.event_id = e.id) AS deliveries
       FROM events e JOIN ingest_endpoints ep ON ep.id = e.endpoint_id
-      WHERE (${q.q ?? null}::text IS NULL OR
-             e.type ILIKE ${"%" + (q.q ?? "") + "%"} OR
-             e.source ILIKE ${"%" + (q.q ?? "") + "%"} OR
-             e.id::text ILIKE ${"%" + (q.q ?? "") + "%"})
-        AND (${q.destination_id ?? null}::uuid IS NULL OR EXISTS (
-              SELECT 1 FROM deliveries dd
-              WHERE dd.event_id = e.id AND dd.destination_id = ${q.destination_id ?? null}))
-        AND (${q.status}::text = 'all' OR (
-              CASE
-                WHEN EXISTS (SELECT 1 FROM deliveries x WHERE x.event_id = e.id
-                              AND x.status = 'failed') THEN 'failed'
-                WHEN EXISTS (SELECT 1 FROM deliveries x WHERE x.event_id = e.id
-                              AND x.status IN ('pending','in_flight','awaiting_retry')) THEN 'awaiting'
-                ELSE 'delivered'
-              END = ${q.status}::text))
-      ORDER BY e.received_at DESC
-      LIMIT ${q.limit}`;
-    return rows.map((r) => ({
+      WHERE (${q.q ?? null}::text IS NULL OR e.type ILIKE ${needle} OR e.source ILIKE ${needle}
+        OR e.id::text ILIKE ${needle} OR e.payload::text ILIKE ${needle})
+        AND (${q.batch ?? null}::uuid IS NULL OR e.batch_id=${q.batch ?? null})
+        AND (${micros ?? null}::bigint IS NULL OR
+             (e.received_at,e.id)<(to_timestamp(${micros ?? null}::bigint/1000000.0),${cursorId ?? null}::uuid))
+        AND CASE
+          WHEN ${q.status}='unmatched' THEN NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.event_id=e.id)
+          WHEN ${q.status}='all' AND ${q.destination_id ?? null}::uuid IS NULL AND ${q.incident ?? null}::uuid IS NULL THEN true
+          ELSE EXISTS (
+            SELECT 1 FROM deliveries dd JOIN destinations ds ON ds.id=dd.destination_id
+            WHERE dd.event_id=e.id AND (${q.destination_id ?? null}::uuid IS NULL OR dd.destination_id=${q.destination_id ?? null})
+            AND (${q.incident ?? null}::uuid IS NULL OR dd.incident_id=${q.incident ?? null})
+            AND CASE ${q.status}::text
+              WHEN 'failed' THEN dd.status='failed'
+              WHEN 'delivered' THEN dd.status='delivered' AND (${q.destination_id ?? null}::uuid IS NOT NULL
+                OR NOT EXISTS(SELECT 1 FROM deliveries x WHERE x.event_id=e.id AND x.status<>'delivered'))
+              WHEN 'awaiting' THEN dd.status='in_flight' OR (NOT ds.paused AND dd.status IN ('pending','awaiting_retry'))
+              WHEN 'held' THEN ds.paused AND dd.status IN ('pending','awaiting_retry')
+              WHEN 'overdue' THEN NOT ds.paused AND ((dd.status IN ('pending','awaiting_retry')
+                   AND dd.next_attempt_at<now()-interval '15 seconds') OR (dd.status='in_flight' AND dd.lease_expires_at<now()))
+              ELSE true END)
+          END
+      ORDER BY e.received_at DESC,e.id DESC LIMIT ${q.limit}`;
+    const items = rows.map((r) => ({
       id: r.id,
+      reference: r.reference,
+      batchId: r.batch_id,
+      amount: r.amount,
+      currency: r.currency,
       type: r.type,
       source: r.source,
       endpoint: r.endpoint,
@@ -338,10 +317,24 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       payloadBytes: r.payload_bytes,
       deliveries: r.deliveries ?? [],
     }));
+    const last = rows.at(-1);
+    return q.paged
+      ? {
+          items,
+          remaining: last?.remaining ?? 0,
+          next:
+            last && last.remaining > items.length
+              ? last.micros + "_" + last.id
+              : null,
+        }
+      : items;
   });
 
   app.get("/api/events/:id", async (req, reply) => {
-    const id = z.string().uuid().parse((req.params as { id: string }).id);
+    const id = z
+      .string()
+      .uuid()
+      .parse((req.params as { id: string }).id);
     const rows = await db`
       SELECT e.id, e.type, e.source, e.headers, e.payload, e.payload_bytes,
              e.received_at, ep.name AS endpoint
@@ -353,7 +346,7 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
     const deliveries = await db`
       SELECT d.id, d.destination_id, d.status, d.attempt_count, d.cycle,
              d.max_attempts, d.next_attempt_at, d.last_status_code, d.last_error,
-             d.delivered_at, dest.name AS destination_name
+             d.delivered_at, dest.name AS destination_name,dest.paused,dest.url
       FROM deliveries d JOIN destinations dest ON dest.id = d.destination_id
       WHERE d.event_id = ${id} ORDER BY dest.name`;
     const attempts = await db`
@@ -369,7 +362,7 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
       type: e.type,
       source: e.source,
       endpoint: e.endpoint,
-      headers: parseJson(e.headers),
+      headers: redactHeaders(parseJson(e.headers) as Record<string, string>),
       payload: parseJson(e.payload),
       payloadBytes: e.payload_bytes,
       receivedAt: e.received_at.toISOString(),
@@ -377,6 +370,8 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
         id: d.id,
         destinationId: d.destination_id,
         destinationName: d.destination_name,
+        paused: d.paused,
+        url: d.url,
         status: d.status,
         attemptCount: d.attempt_count,
         cycle: d.cycle,
@@ -403,7 +398,10 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
 
   /** Pause/resume — resume lets the worker drain the queue. */
   app.patch("/api/destinations/:id", async (req, reply) => {
-    const id = z.string().uuid().parse((req.params as { id: string }).id);
+    const id = z
+      .string()
+      .uuid()
+      .parse((req.params as { id: string }).id);
     const parsed = z.object({ paused: z.boolean() }).safeParse(req.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: "Provide { paused }." });
@@ -414,59 +412,61 @@ export function uiRoutes(app: FastifyInstance, db: Db, cfg: Config): void {
     if (rows.length === 0) {
       return reply.status(404).send({ error: "Destination not found." });
     }
+    if (!parsed.data.paused) await wakeWorker(app);
     return { id: rows[0].id, paused: rows[0].paused };
   });
 
-  /**
-   * Playground send — the real pipeline: acceptEvent for the playground
-   * endpoint, fanning out to the simulator destinations through the
-   * same transaction the ingest route uses.
-   */
-  const PlaygroundSend = z.object({
+  const sendSchema = z.object({
     count: z.number().int().min(1).max(100).default(1),
+    type: z
+      .enum([
+        "playground.payment.succeeded",
+        "playground.order.updated",
+        "playground.refund.created",
+      ])
+      .optional(),
     size: z.enum(["normal", "large"]).default("normal"),
   });
-
   app.post("/api/playground/send", async (req, reply) => {
-    const parsed = PlaygroundSend.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return reply.status(400).send({ error: "Invalid send request." });
-    }
-    const { count, size } = parsed.data;
-
-    const endpoints = await db`
-      SELECT id, name FROM ingest_endpoints WHERE token = ${cfg.playgroundToken}`;
-    if (endpoints.length === 0) {
+    const parsed = sendSchema.safeParse(req.body ?? {});
+    if (!parsed.success)
+      return reply
+        .status(400)
+        .send({ error: "Choose an event type and 1–100 events." });
+    const { count, type, size } = parsed.data;
+    if (size === "large" && count > 1)
+      return reply
+        .status(400)
+        .send({ error: "Send large payloads one at a time." });
+    const [endpoint] = await db<
+      { id: string; name: string }[]
+    >`SELECT id,name FROM ingest_endpoints WHERE token=${cfg.playgroundToken}`;
+    if (!endpoint)
       return reply.status(409).send({ error: "Playground is not configured." });
-    }
-    const endpoint = endpoints[0] as { id: string; name: string };
-
+    const batchId = uuidv7();
     const types = [
       "playground.payment.succeeded",
       "playground.order.updated",
       "playground.refund.created",
     ];
-    const eventIds: string[] = [];
-    let deliveries = 0;
-    for (let i = 0; i < count; i++) {
-      const type = types[i % types.length];
-      const payload =
-        size === "large"
-          ? { type, seq: i, note: "synthetic payload for rendering large JSON", blob: "x".repeat(120_000) }
-          : { type, seq: i, amount: 1000 + i, currency: "inr" };
-      const accepted = await acceptEvent(db, endpoint, payload, {
-        "user-agent": "undropped-playground",
-      });
-      eventIds.push(accepted.eventId);
-      deliveries += accepted.deliveries;
-    }
-
-    // Publish a QStash wake-up BEFORE responding (serverless-safe).
-    const publisher = (app as unknown as { sweepPublisher?: import("./sweepTrigger.js").SweepPublisher }).sweepPublisher;
-    if (publisher) {
-      await publisher.publishNow().catch(() => undefined);
-    }
-
-    return { sent: count, eventIds: eventIds.slice(0, 5), deliveries };
+    const base = Date.now() % 1000000;
+    const payloads = Array.from({ length: count }, (_, i) => ({
+      type: type ?? types[i % 3],
+      order: "ORD-" + String(base + i).padStart(6, "0"),
+      id: "pay_" + batchId.slice(-8) + "_" + i,
+      amount: [4200, 12800, 7599, 1850, 3200][i % 5],
+      currency: "USD",
+      ...(size === "large" ? { blob: "x".repeat(120000) } : {}),
+    }));
+    const accepted = await acceptBatch(
+      db,
+      endpoint,
+      payloads,
+      { "user-agent": "undropped-playground" },
+      cfg,
+      batchId,
+    );
+    if (accepted.deliveries) await wakeWorker(app);
+    return { sent: count, batchId, ...accepted };
   });
 }
