@@ -258,6 +258,25 @@ export function EventsPage() {
     dest = params.get("destination") ?? "",
     status = params.get("status") ?? "all";
   const input = useRef<HTMLInputElement>(null);
+  // Navigation can be deferred. Keep keystrokes synchronous, then commit one URL per pause.
+  const [search, setSearch] = useState(q);
+  const [previousQuery, setPreviousQuery] = useState(q);
+  if (previousQuery !== q) {
+    setPreviousQuery(q);
+    setSearch(q);
+  }
+  useEffect(() => {
+    if (search === q) return;
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams(params);
+      next.delete("cursor");
+      next.delete("id");
+      if (search) next.set("q", search);
+      else next.delete("q");
+      set(next, { replace: true, preventScrollReset: true });
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [search, q, id, params, set]);
   const desktop = useMediaQuery("(min-width: 960px)");
   const smallDetail = !!id && !desktop;
   const qs = new URLSearchParams({ paged: "1", limit: "30", status });
@@ -312,7 +331,7 @@ export function EventsPage() {
     }
     if (value) p.set(key, value);
     else p.delete(key);
-    set(p, { replace: key === "q", preventScrollReset: true });
+    set(p, { preventScrollReset: true });
     if (key === "cursor") window.scrollTo(0, 0);
   };
   const back = new URLSearchParams(params);
@@ -355,8 +374,8 @@ export function EventsPage() {
                 className="pl-10"
                 placeholder="Order, event type or ID   /"
                 maxLength={120}
-                value={q}
-                onChange={(e) => update("q", e.target.value)}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
             </label>
             <Select

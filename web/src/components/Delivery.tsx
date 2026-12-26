@@ -18,7 +18,8 @@ const names: Record<string, string> = {
   "sim-ok": "Email receipts",
   "sim-slow": "Inventory",
 };
-export const display = (name: string) => names[name] ?? name;
+export const display = (name: string) =>
+  Object.hasOwn(names, name) ? names[name] : name;
 export const n = (number: number, word: string, plural = word + "s") =>
   number.toLocaleString() + " " + (number === 1 ? word : plural);
 export const age = (at: string) =>
@@ -33,7 +34,7 @@ export function AppIcon({ name }: { name: string }) {
           ? Mail
           : Server;
   return (
-    <span className={"app-icon " + (name in names ? name : "")}>
+    <span className={"app-icon " + (Object.hasOwn(names, name) ? name : "")}>
       <Icon size={19} strokeWidth={1.8} />
     </span>
   );
@@ -63,7 +64,9 @@ export function eventState(e: EventListItem) {
   if (
     ds.some(
       (d) =>
-        d.nextAttemptAt && Date.parse(d.nextAttemptAt) < Date.now() - 15000,
+        (d.status === "pending" || d.status === "awaiting_retry") &&
+        d.nextAttemptAt &&
+        Date.parse(d.nextAttemptAt) < Date.now() - 15000,
     )
   )
     return ["bad", "Overdue"];
