@@ -16,8 +16,8 @@ const variants: Record<Variant, string> = {
 };
 
 const sizes: Record<Size, string> = {
-  sm: "h-7 gap-1.5 rounded-sm px-2.5 text-xs",
-  md: "h-8 gap-1.5 rounded-sm px-3 text-sm",
+  sm: "min-h-9 gap-1.5 rounded-md px-3 py-1.5 text-sm",
+  md: "min-h-10 gap-2 rounded-md px-4 py-2 text-sm",
 };
 
 /** Class string for anchors that must look like buttons. */
@@ -38,7 +38,11 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ variant = "secondary", size = "md", className, ...props }, ref) => (
     <button
       ref={ref}
-      className={cn(buttonClass(variant, size), "disabled:cursor-not-allowed", className)}
+      className={cn(
+        buttonClass(variant, size),
+        "disabled:cursor-not-allowed",
+        className,
+      )}
       {...props}
     />
   ),

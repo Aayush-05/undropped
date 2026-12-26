@@ -1,376 +1,266 @@
 import { Link } from "react-router-dom";
-import { Inbox } from "lucide-react";
-import { PageHeader } from "../components/ui/PageHeader";
-import { StatusChip, StatusDot } from "../components/ui/Status";
-import { EmptyState } from "../components/ui/EmptyState";
-import { OutcomeBar } from "../components/ui/OutcomeBar";
-import { Button, buttonClass } from "../components/ui/Button";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CircleCheck,
+  TriangleAlert,
+  Clock3,
+  Inbox,
+  FlaskConical,
+  ChevronRight,
+  Webhook,
+} from "lucide-react";
+import { useDashboard } from "../components/layout/AppShell";
+import {
+  AppIcon,
+  display,
+  n,
+  age,
+  EventRow,
+  Pill,
+} from "../components/Delivery";
+import { Mark } from "../brand/Logo";
+import { useLive } from "../api/useLive";
+import type { Page } from "../api/data";
 import { ErrorState } from "../components/ui/ErrorState";
-import { AccessScreen } from "../components/ui/AccessScreen";
-import { SectionSkeleton, Skeleton } from "../components/ui/Skeleton";
-import { useOverview } from "../api/data.js";
-import type { Incident } from "../fixtures/types.js";
-import { incidentMeta, healthMeta } from "../lib/status";
-import { absoluteTime, timeAgo } from "../lib/time";
-import { cn } from "../lib/cn";
-
-function SectionLabel({ children }: { children: string }) {
-  return (
-    <h2 className="mb-2.5 text-2xs font-medium uppercase tracking-widest text-ink-3">
-      {children}
-    </h2>
-  );
-}
-
-/** The dominant focal point: does anything need intervention, right now? */
-function StatusHeadline({
-  incidents,
-  latestEventAt,
-  empty,
-}: {
-  incidents: Incident[];
-  latestEventAt?: string;
-  empty: boolean;
-}) {
-  if (empty) {
-    return (
-      <div className="flex items-center gap-3">
-        <StatusDot tone="neutral" className="h-2.5 w-2.5" />
-        <h2 className="text-xl font-semibold tracking-tight text-ink">
-          No events received yet
-        </h2>
-      </div>
-    );
-  }
-
-  const needsAttention = incidents.filter((i) => i.status === "needs_intervention");
-  const recovering = incidents.filter((i) => i.status === "recovering");
-
-  if (needsAttention.length > 0) {
-    const failed = needsAttention.reduce((n, i) => n + i.counts.failed, 0);
-    const names = needsAttention.map((i) => i.destinationName).join(", ");
-    return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-3">
-          <StatusDot tone="danger" className="h-2.5 w-2.5" />
-          <h2 className="text-xl font-semibold tracking-tight text-ink">
-            {names} {needsAttention.length === 1 ? "needs" : "need"} replay
-          </h2>
-        </div>
-        <p className="text-sm text-ink-2">
-          {failed} deliveries exhausted all retries ·{" "}
-          <span className="font-medium text-danger">
-            automatic recovery has stopped for them.
-          </span>{" "}
-          {recovering.length > 0 &&
-            `${recovering[0].destinationName} is recovering automatically in the background.`}
-        </p>
-      </div>
-    );
-  }
-
-  if (recovering.length > 0) {
-    return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-3">
-          <StatusDot tone="warn" className="h-2.5 w-2.5" />
-          <h2 className="text-xl font-semibold tracking-tight text-ink">
-            {recovering[0].destinationName} is recovering
-          </h2>
-        </div>
-        <p className="text-sm text-ink-2">
-          Automatic retries are succeeding ·{" "}
-          <span className="font-medium text-ink">no action needed right now.</span>{" "}
-          {latestEventAt && `Last event received ${timeAgo(latestEventAt)} ago.`}
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-3">
-        <StatusDot tone="ok" className="h-2.5 w-2.5" />
-        <h2 className="text-xl font-semibold tracking-tight text-ink">
-          All destinations healthy
-        </h2>
-      </div>
-      {latestEventAt && (
-        <p className="text-sm text-ink-2">
-          Last event received {timeAgo(latestEventAt)} ago. Every accepted
-          event is stored before delivery begins.
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Compact incident card with recovery progress · the actionable summary. */
-function IncidentCard({ inc }: { inc: Incident }) {
-  const meta = incidentMeta(inc.status);
-  const c = inc.counts;
-  return (
-    <div className="space-y-3 rounded-md border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-sm font-semibold text-ink">
-          {inc.destinationName}
-        </span>
-        <StatusChip tone={meta.tone} label={meta.label} />
-        <span
-          className="ml-auto text-xs text-ink-3"
-          title={absoluteTime(inc.openedAt)}
-        >
-          began {timeAgo(inc.openedAt)} ago
-        </span>
-      </div>
-
-      <div>
-        <div className="grid grid-cols-3 gap-3">
-          <span>
-            <span className="block text-sm font-semibold text-ok tnum">
-              {c.delivered}
-            </span>
-            <span className="text-2xs text-ink-2">delivered</span>
-          </span>
-          <span>
-            <span
-              className={cn(
-                "block text-sm font-semibold tnum",
-                c.awaitingRetry > 0 ? "text-warn" : "text-ink-3",
-              )}
-            >
-              {c.awaitingRetry}
-            </span>
-            <span className="text-2xs text-ink-2">retrying</span>
-          </span>
-          <span>
-            <span
-              className={cn(
-                "block text-sm font-semibold tnum",
-                c.failed > 0 ? "text-danger" : "text-ink-3",
-              )}
-            >
-              {c.failed}
-            </span>
-            <span className="text-2xs text-ink-2">need replay</span>
-          </span>
-        </div>
-        <OutcomeBar
-          delivered={c.delivered}
-          awaiting={c.awaitingRetry}
-          failed={c.failed}
-          className="mt-2.5 h-1.5"
-        />
-      </div>
-
-      <p className="text-xs text-ink-2">
-        {c.events} events affected
-        {inc.lastFailure && (
-          <>
-            {" "}· last failure {timeAgo(inc.lastFailure.at)} ago · {inc.lastFailure.reason}
-          </>
-        )}
-      </p>
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        {c.failed > 0 ? (
-          <Link to="/incidents" className={buttonClass("primary", "sm")}>
-            Replay {c.failed} failed
-          </Link>
-        ) : (
-          <span className="text-xs font-medium text-ok">
-            Automatic recovery is handling the backlog
-          </span>
-        )}
-        <Link
-          to="/incidents"
-          className={cn(buttonClass("secondary", "sm"), "no-underline")}
-        >
-          Open incident
-        </Link>
-      </div>
-    </div>
-  );
-}
-
-function DestinationRows({
-  destinations,
-}: {
-  destinations: import("../fixtures/types.js").Destination[];
-}) {
-  return (
-    <div className="rounded-md border border-line bg-surface">
-      {destinations.map((d) => {
-        const meta = healthMeta(d.health);
-        const failingNow = d.health === "failing" || d.health === "degraded";
-        return (
-          <div
-            key={d.id}
-            className="flex flex-col gap-1 border-b border-line px-4 py-3 last:border-0 sm:flex-row sm:items-center sm:gap-4"
-          >
-            <span className="min-w-0 sm:w-44">
-              <span className="block truncate text-sm font-medium text-ink" title={d.name}>
-                {d.name}
-              </span>
-              <StatusChip tone={meta.tone} label={meta.label} className="mt-0.5" />
-            </span>
-            <span className="text-xs text-ink-3 tnum">
-              {d.counts24h.delivered} delivered
-              {d.counts24h.inFlight > 0 && ` · ${d.counts24h.inFlight} in flight`}
-              {d.counts24h.awaitingRetry > 0 && (
-                <span className="text-warn"> · {d.counts24h.awaitingRetry} retrying</span>
-              )}
-              {d.counts24h.failed > 0 && (
-                <span className="text-danger"> · {d.counts24h.failed} failed</span>
-              )}
-            </span>
-            <span
-              className="min-w-0 flex-1 truncate text-xs text-ink-3 sm:text-right"
-              title={d.lastFailure?.reason}
-            >
-              {d.lastFailure
-                ? failingNow
-                  ? `last failure ${timeAgo(d.lastFailure.at)} ago`
-                  : `previous failure ${timeAgo(d.lastFailure.at)} ago`
-                : d.lastDeliveryAt
-                  ? `last delivery ${timeAgo(d.lastDeliveryAt)} ago`
-                  : "no deliveries yet"}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+import { EventListSkeleton } from "../components/ui/Skeleton";
+import { buttonClass } from "../components/ui/Button";
+import { healthMeta } from "../lib/status";
+import { CopyButton } from "../components/ui/CopyButton";
+import { Wake } from "./Incidents";
 
 export function OverviewPage() {
-  const { data, loading, error, stale, needsAuth, refresh } = useOverview();
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-8">
-        <PageHeader title="Overview" subtitle="Loading pipeline status…" />
-        <Skeleton className="h-6 w-64" />
-        <SectionSkeleton />
-        <SectionSkeleton />
-      </div>
-    );
-  }
-  if (needsAuth) {
-    return <AccessScreen onAccess={refresh} />;
-  }
-  if (error && !data) {
-    return (
-      <div className="space-y-8">
-        <PageHeader title="Overview" subtitle="Pipeline status" />
-        <ErrorState resource="pipeline status" />
-      </div>
-    );
-  }
-  if (!data) return null;
-
-  const active = data.incidents;
-  const empty = data.totals.events === 0;
-
+  const { data } = useDashboard();
+  const { totals: t, incidents, destinations, latestEventAt } = data;
+  const events = useLive<Page>("/api/events?paged=1&limit=5");
+  const pending = t.awaiting + t.inFlight;
+  const problem = t.failed || t.overdue || t.unmatched;
+  const Icon = problem
+    ? TriangleAlert
+    : pending
+      ? Clock3
+      : t.events
+        ? CircleCheck
+        : Inbox;
+  const names = incidents
+    .filter((i) => i.counts.failed || i.counts.awaitingRetry)
+    .map((i) => display(i.destinationName))
+    .join(", ");
+  const title = t.failed
+    ? n(t.failed, "delivery", "deliveries") + " to replay"
+    : t.overdue
+      ? n(t.overdue, "overdue delivery", "overdue deliveries")
+      : t.unmatched
+        ? n(t.unmatched, "event", "events") + " without a route"
+        : t.held
+          ? n(t.held, "delivery", "deliveries") + " on hold"
+          : pending
+            ? n(pending, "delivery", "deliveries") + " in progress"
+            : t.events
+              ? "All deliveries complete"
+              : "Ready for your first event";
+  const detail = t.failed
+    ? "Retries stopped for " +
+      (names || "a destination") +
+      ". Check the receiver before replaying."
+    : t.overdue
+      ? "The worker missed a deadline. Check the queue before sending more events."
+      : t.unmatched
+        ? "These events were stored, but no destination matched their type."
+        : t.held
+          ? "Resume the paused destination to release its queue."
+          : names
+            ? "Waiting for " + names + ". Retries run automatically."
+            : latestEventAt
+              ? "Last event " +
+                age(latestEventAt).toLowerCase() +
+                " · " +
+                n(t.delivered, "successful delivery", "successful deliveries") +
+                " across " +
+                n(destinations.length, "destination") +
+                "."
+              : "Use the playground to see what happens when an app goes down.";
   return (
-    <div className="space-y-8">
-      <PageHeader
-        title="Overview"
-        subtitle={
-          empty
-            ? "Point a provider at an ingestion endpoint to begin."
-            : active.length > 0
-              ? "Recovery status across destinations."
-              : "All deliveries are flowing."
-        }
-        actions={
-          stale ? (
-            <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-              Last known state · retry
-            </Button>
-          ) : undefined
-        }
-      />
-
-      {stale && (
-        <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
-          Can’t reach the server right now · showing the last known state.
-          Accepted events remain stored and delivery attempts continue in the
-          worker.
-        </p>
-      )}
-
-      <StatusHeadline
-        incidents={active}
-        latestEventAt={data.latestEventAt}
-        empty={empty}
-      />
-
-      {active.length > 0 ? (
-        <section aria-label="Active incidents">
-          <SectionLabel>Active incidents</SectionLabel>
-          <div className="grid gap-4 md:grid-cols-2">
-            {active.map((inc) => (
-              <IncidentCard key={inc.id} inc={inc} />
-            ))}
-          </div>
-        </section>
-      ) : empty ? (
-        <EmptyState
-          icon={<Inbox />}
-          headline="No events yet"
-          detail="Accepted events are stored before any delivery begins. Send sample events from the playground, or point a provider at an ingestion endpoint."
-          action={
-            <Link to="/playground" className={buttonClass("primary", "sm")}>
-              Open playground
-            </Link>
+    <div className="stack">
+      <div className="headline">
+        <div
+          className={
+            "headline-icon " + (problem ? "bad" : pending ? "waiting" : "good")
           }
-        />
-      ) : (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-line bg-surface px-4 py-3">
-          <StatusChip tone="ok" label="Nothing to do" />
-          <span className="text-xs text-ink-3">
-            Delivery failures will open an incident here automatically.
-          </span>
+        >
+          <Icon size={25} />
         </div>
-      )}
-
-      <section aria-label="Destinations">
-        <SectionLabel>Destinations</SectionLabel>
-        <DestinationRows destinations={data.destinations} />
-      </section>
-
-      {!empty && (
-        <section aria-label="Delivery states">
-          <SectionLabel>Delivery states</SectionLabel>
-          <p className="flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-md border border-line bg-surface px-4 py-2.5 text-xs text-ink-3">
-            <span className="tnum">
-              <span className="font-medium text-ink-2">{data.totals.events}</span> events ·{" "}
-              <span className="font-medium text-ink-2">{data.totals.deliveries}</span>{" "}
-              deliveries
-            </span>
-            <span className="tnum">
-              <span className="font-medium text-ink-2">{data.totals.delivered}</span>{" "}
-              delivered
-            </span>
-            {data.totals.inFlight > 0 && (
-              <span className="tnum">{data.totals.inFlight} in flight</span>
+        <div className="grow min-w-0">
+          <h1 className="page-title">{title}</h1>
+          <p className="hint mt-1">{detail}</p>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          {!!t.overdue && <Wake />}
+          <Link
+            className={buttonClass("primary")}
+            to={
+              t.failed
+                ? "/incidents"
+                : t.overdue
+                  ? "/events?status=overdue"
+                  : t.unmatched
+                    ? "/events?status=unmatched"
+                    : t.held
+                      ? "/destinations"
+                      : names
+                        ? "/incidents"
+                        : "/playground"
+            }
+          >
+            {problem || names || t.held ? (
+              <>
+                {t.unmatched && !t.failed && !t.overdue
+                  ? "View events"
+                  : t.overdue && !t.failed
+                    ? "View queue"
+                    : t.held && !t.failed && !t.unmatched
+                      ? "Manage destinations"
+                      : "Review incidents"}
+                <ArrowRight size={16} />
+              </>
+            ) : (
+              <>
+                <FlaskConical size={16} />
+                Send test event
+              </>
             )}
-            <span className="tnum">
-              <span className={data.totals.awaiting > 0 ? "font-medium text-warn" : "font-medium text-ink-2"}>
-                {data.totals.awaiting}
-              </span>{" "}
-              awaiting retry
-            </span>
-            <span className="tnum">
-              <span className={data.totals.failed > 0 ? "font-medium text-danger" : "font-medium text-ink-2"}>
-                {data.totals.failed}
-              </span>{" "}
-              need replay
-            </span>
-          </p>
-        </section>
-      )}
+          </Link>
+        </div>
+      </div>
+      <section className="panel">
+        <div className="section-head">
+          <h2>Delivery routes</h2>
+          <Link className="action" to="/destinations">
+            Manage routes <ArrowUpRight size={15} />
+          </Link>
+        </div>
+        <div className="route-map grid-paper">
+          <div className="source node">
+            <div className="kicker flex gap-2 items-center">
+              <Webhook size={16} />
+              Incoming events
+            </div>
+            <strong>{t.events.toLocaleString()}</strong>
+            <div className="flex items-center gap-2">
+              Ingestion URL{" "}
+              <CopyButton value={data.ingestUrl} title="Copy ingestion URL" />
+            </div>
+          </div>
+          <div className="connector">
+            <i />
+          </div>
+          <Link className="router" to="/events">
+            <Mark className="size-14" />
+            <b>Undropped</b>
+            <small>{n(t.deliveries, "delivery", "deliveries")}</small>
+          </Link>
+          <div className="targets">
+            {destinations.map((d, i) => {
+              const c = d.counts24h,
+                meta = healthMeta(d.health),
+                queue = (c.pending ?? 0) + c.inFlight + c.awaitingRetry;
+              const tone = d.paused
+                ? "plain"
+                : c.failed
+                  ? "bad"
+                  : queue
+                    ? "waiting"
+                    : c.delivered
+                      ? "good"
+                      : "plain";
+              const delta = (i - (destinations.length - 1) / 2) * 76;
+              return (
+                <Link
+                  key={d.id}
+                  className={"target node " + tone}
+                  to={"/events?destination=" + d.id}
+                >
+                  <svg
+                    className="branch"
+                    viewBox="0 0 140 76"
+                    preserveAspectRatio="none"
+                    aria-hidden
+                  >
+                    <path
+                      d={`M0 ${38 - delta} H25 C81 ${38 - delta} 56 38 112 38 H140`}
+                    />
+                    <circle cx="138" cy="38" r="3" />
+                  </svg>
+                  <AppIcon name={d.name} />
+                  <span className="grow min-w-0">
+                    <b className="truncate block">{display(d.name)}</b>
+                    <small>
+                      {c.delivered.toLocaleString()} delivered
+                      {queue > 0 ? " · " + queue + " open" : ""}
+                    </small>
+                  </span>
+                  <Pill tone={tone}>
+                    {d.paused
+                      ? "Paused"
+                      : c.failed
+                        ? c.failed + " failed"
+                        : c.awaitingRetry
+                          ? "Retrying"
+                          : queue
+                            ? "Sending"
+                            : d.health === "idle"
+                              ? "Idle"
+                              : meta.label}
+                  </Pill>
+                  <ChevronRight className="text-ink-3" size={15} />
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+        <div className="map-foot">
+          {[
+            ["Delivered", t.delivered, "good", "delivered"],
+            ["In progress", pending - t.held, "waiting", "awaiting"],
+            ["Failed", t.failed, "bad", "failed"],
+            ["On hold", t.held, "plain", "held"],
+            ["No route", t.unmatched, "plain", "unmatched"],
+          ].map(([label, value, tone, status]) => (
+            <Link
+              key={label}
+              to={"/events?status=" + status}
+              className={String(tone)}
+            >
+              <i />
+              {label} <b>{value.toLocaleString()}</b>
+            </Link>
+          ))}
+        </div>
+      </section>
+      <section className="panel overflow-hidden">
+        <div className="section-head">
+          <h2>Recent events</h2>
+          <Link className="action" to="/events">
+            View all events <ArrowRight size={15} />
+          </Link>
+        </div>
+        {events.loading ? (
+          <EventListSkeleton rows={3} />
+        ) : events.error && !events.data ? (
+          <ErrorState resource="events" retry={events.refresh} />
+        ) : events.data?.items.length ? (
+          events.data.items.map((ev) => (
+            <EventRow key={ev.id} ev={ev} to={"/events?id=" + ev.id} />
+          ))
+        ) : (
+          <div className="empty">
+            New events will appear here.{" "}
+            <Link className="action" to="/playground">
+              Try the playground
+            </Link>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

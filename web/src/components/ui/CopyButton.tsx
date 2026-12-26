@@ -17,6 +17,7 @@ export function CopyButton({
   className?: string;
   title?: string;
 }) {
+  const [failed, setFailed] = useState(false);
   const [copied, setCopied] = useState(false);
 
   return (
@@ -33,14 +34,17 @@ export function CopyButton({
         try {
           await navigator.clipboard.writeText(value);
         } catch {
-          // Clipboard unavailable (permissions/insecure context): nothing to copy.
+          setFailed(true);
+          setTimeout(() => setFailed(false), 2500);
           return;
         }
         setCopied(true);
         setTimeout(() => setCopied(false), 1400);
       }}
     >
-      {copied ? (
+      {failed ? (
+        "Copy failed"
+      ) : copied ? (
         <Check className="h-3.5 w-3.5 text-ok" aria-label="Copied" />
       ) : (
         <Copy className="h-3.5 w-3.5" aria-hidden="true" />

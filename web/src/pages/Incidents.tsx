@@ -1,335 +1,318 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2 } from "lucide-react";
-import { PageHeader } from "../components/ui/PageHeader";
-import { StatusChip } from "../components/ui/Status";
-import { EmptyState } from "../components/ui/EmptyState";
+import {
+  ArrowRight,
+  CheckCircle2,
+  RotateCw,
+  TriangleAlert,
+} from "lucide-react";
+import { api } from "../api/client";
+import {
+  apiErrorMessage,
+  replayDelivery,
+  replayIncident,
+  type IncidentsData,
+} from "../api/data";
+import { useLive } from "../api/useLive";
+import { useDashboard } from "../components/layout/AppShell";
+import { display, AppIcon, Pill, n, age } from "../components/Delivery";
 import { Button, buttonClass } from "../components/ui/Button";
 import { Dialog } from "../components/ui/Dialog";
-import { OutcomeBar } from "../components/ui/OutcomeBar";
 import { ErrorState } from "../components/ui/ErrorState";
-import { AccessScreen } from "../components/ui/AccessScreen";
+import { PageHeader } from "../components/ui/PageHeader";
 import { SectionSkeleton } from "../components/ui/Skeleton";
-import { useIncidents, replayIncident, apiErrorMessage } from "../api/data.js";
-import type { Incident } from "../fixtures/types.js";
-import { incidentMeta } from "../lib/status";
-import { absoluteTime, timeAgo } from "../lib/time";
-import { cn } from "../lib/cn";
+import { absoluteTime } from "../lib/time";
+import type { Incident } from "../fixtures/types";
 
-function SectionLabel({ children }: { children: string }) {
+export function Wake() {
+  const [message, set] = useState("");
   return (
-    <h2 className="mb-2.5 text-2xs font-medium uppercase tracking-widest text-ink-3">
-      {children}
-    </h2>
-  );
-}
-
-function Stat({
-  value,
-  label,
-  tone,
-}: {
-  value: number;
-  label: string;
-  tone?: "ok" | "warn" | "danger";
-}) {
-  return (
-    <div className="min-w-0">
-      <p
-        className={cn(
-          "text-lg font-semibold leading-none tnum",
-          tone === "ok"
-            ? "text-ok"
-            : tone === "warn"
-              ? "text-warn"
-              : tone === "danger"
-                ? "text-danger"
-                : "text-ink",
-        )}
+    <div>
+      <Button
+        onClick={async () => {
+          set("Requesting…");
+          try {
+            const r = await api.post<{ scheduled: boolean }>(
+              "/api/worker/check",
+            );
+            set(
+              r.scheduled
+                ? "Worker requested."
+                : "Check the local worker process.",
+            );
+          } catch (e) {
+            set(apiErrorMessage(e));
+          }
+        }}
       >
-        {value}
-      </p>
-      <p className="mt-1.5 text-2xs font-medium uppercase tracking-wide text-ink-3">
-        {label}
+        <RotateCw size={15} />
+        Check queue
+      </Button>
+      <p className="hint" role="status">
+        {message}
       </p>
     </div>
   );
 }
 
-function IncidentBlock({
+export function Replay({
+  id,
+  name,
+  count,
+  refresh,
+}: {
+  id: string;
+  name: string;
+  count?: number;
+  refresh: () => Promise<void>;
+}) {
+  const [open, show] = useState(false),
+    [busy, wait] = useState(false),
+    [error, fail] = useState("");
+  const { refresh: sync } = useDashboard();
+  const label =
+    count === undefined ? "Replay delivery" : "Replay " + n(count, "failure");
+  async function replay() {
+    wait(true);
+    fail("");
+    try {
+      if (count === undefined) await replayDelivery(id);
+      else await replayIncident(id);
+      show(false);
+      await Promise.all([refresh(), sync()]);
+    } catch (e) {
+      fail(apiErrorMessage(e));
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="primary"
+        onClick={() => {
+          show(true);
+          fail("");
+        }}
+      >
+        <RotateCw size={15} />
+        {label}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={show}
+        title={"Replay to " + display(name) + "?"}
+        description={
+          count === undefined
+            ? "Only this failed delivery will be retried."
+            : "Retry all remaining failures in this incident (" +
+              count +
+              " at last refresh). Other apps and successful deliveries are skipped."
+        }
+        footer={
+          <>
+            <Button onClick={() => show(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={replay} variant="primary">
+              {busy ? "Queuing…" : "Confirm replay"}
+            </Button>
+          </>
+        }
+      >
+        <p className="hint mb-4">
+          Make sure the receiver is back online. If it already processed a
+          request, it may receive it twice. Deduplicate by delivery ID.
+        </p>
+        {error && (
+          <p role="alert" className="text-danger">
+            {error}
+          </p>
+        )}
+      </Dialog>
+    </>
+  );
+}
+function Episode({
   inc,
-  onReplay,
+  refresh,
 }: {
   inc: Incident;
-  onReplay: (inc: Incident) => void;
+  refresh: () => Promise<void>;
 }) {
-  const meta = incidentMeta(inc.status);
-  const c = inc.counts;
-
+  const c = inc.counts,
+    manual = c.manual ?? 0;
+  const resolved = !c.failed && !c.awaitingRetry;
+  const link =
+    "/events?incident=" + inc.id + "&destination=" + inc.destinationId;
   return (
-    <section className="rounded-md border border-line bg-surface">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5 border-b border-line px-5 py-4">
-        <h3 className="text-base font-semibold tracking-tight text-ink">
-          {inc.destinationName}
-        </h3>
-        <StatusChip tone={meta.tone} label={meta.label} />
-        <span
-          className="ml-auto text-xs text-ink-3"
-          title={absoluteTime(inc.openedAt)}
-        >
-          began {timeAgo(inc.openedAt)} ago
-        </span>
-      </div>
-
-      <div className="space-y-4 px-5 py-4">
-        <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4 sm:gap-x-8">
-          <Stat value={c.events} label="events affected" />
-          <Stat value={c.delivered} label="recovered automatically" tone="ok" />
-          <Stat
-            value={c.awaitingRetry}
-            label="still retrying"
-            tone={c.awaitingRetry > 0 ? "warn" : undefined}
-          />
-          <Stat
-            value={c.failed}
-            label="need replay"
-            tone={c.failed > 0 ? "danger" : undefined}
-          />
+    <article className="panel overflow-hidden">
+      <div className="section-head flex-wrap">
+        <div className="flex items-center gap-3 flex-wrap">
+          <AppIcon name={inc.destinationName} />
+          <h2>{display(inc.destinationName)}</h2>
+          <Pill
+            tone={c.failed || c.overdue ? "bad" : resolved ? "good" : "waiting"}
+          >
+            {c.failed
+              ? "Needs replay"
+              : resolved
+                ? "Recovered"
+                : inc.paused
+                  ? "Paused"
+                  : c.overdue
+                    ? "Overdue"
+                    : "Retrying"}
+          </Pill>
         </div>
-
-        <OutcomeBar
-          delivered={c.delivered}
-          awaiting={c.awaitingRetry}
-          failed={c.failed}
-          className="h-1.5"
-        />
-
-        <p className="text-sm leading-relaxed text-ink-2">
-          {inc.status === "needs_intervention" ? (
-            <>
-              Each of these {c.failed} deliveries exhausted its retry budget ·
-              undropped will not send them again until you replay them.
-              <span className="text-danger"> Automatic recovery has stopped for
-              them.</span>
-            </>
-          ) : inc.status === "recovering" ? (
-            <>
-              {inc.destinationName} failed intermittently and is back within its
-              retry budget.{" "}
-              <span className="font-medium text-ink">
-                Recovery is automatic · deliveries that are already succeeding
-                are never replayed.
-              </span>
-            </>
-          ) : (
-            <>Every delivery in this episode recovered automatically.</>
-          )}
+        <span className="hint">Started {age(inc.openedAt).toLowerCase()}</span>
+      </div>
+      <div className="padded">
+        <div className="stats">
+          {[
+            [c.events, "Affected"],
+            [c.delivered - manual, "Auto-recovered"],
+            [manual, "Replayed successfully"],
+            [c.awaitingRetry, inc.paused ? "On hold" : "In progress"],
+            [c.failed, "Need replay"],
+          ].map(([num, label]) => (
+            <div key={label}>
+              <strong>{num}</strong>
+              <div className="hint">{label}</div>
+            </div>
+          ))}
+        </div>
+        <div className="progress">
+          <i style={{ flex: c.delivered, background: "var(--color-ok)" }} />
+          <i style={{ flex: c.awaitingRetry, background: "#c78a2b" }} />
+          <i style={{ flex: c.failed, background: "var(--color-danger)" }} />
+        </div>
+        <p className="font-medium mb-2">
+          {resolved
+            ? "All affected deliveries succeeded."
+            : c.failed
+              ? "Check the receiver before replaying. Other apps will not be contacted."
+              : inc.paused
+                ? "Resume this destination to continue."
+                : c.overdue
+                  ? "A scheduled attempt is overdue."
+                  : inc.nextAt
+                    ? "Next scheduled attempt · " + absoluteTime(inc.nextAt)
+                    : "Sending queued requests…"}
         </p>
-
-        {inc.lastFailure && (
-          <p className="text-xs text-ink-3">
-            Last failure {timeAgo(inc.lastFailure.at)} ago · {inc.lastFailure.reason}
-            {inc.lastSuccessAt &&
-              ` · last success ${timeAgo(inc.lastSuccessAt)} ago`}
-          </p>
-        )}
-
-        <div className="space-y-2 border-t border-line pt-4">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {c.failed > 0 ? (
-              <Button size="sm" variant="primary" onClick={() => onReplay(inc)}>
-                Replay {c.failed} failed deliveries
-              </Button>
-            ) : (
-              <span className="text-xs font-medium text-ok">
-                Nothing to replay · automatic recovery is handling the backlog
-              </span>
-            )}
-            <Link
-              to={`/events?destination=${inc.destinationId}&status=${inc.status === "needs_intervention" ? "failed" : "awaiting"}`}
-              className={cn(buttonClass("secondary", "sm"), "no-underline")}
-            >
-              View affected events
-            </Link>
-          </div>
-          <p className="text-xs text-ink-3">
-            Replay is scoped to this episode · only its failed deliveries are
-            re-sent, as a fresh retry cycle. Deliveries may arrive more than
-            once, so destinations should deduplicate by delivery id.
-          </p>
-        </div>
+        <p className="hint break-all">Last error · {inc.lastFailure?.reason}</p>
       </div>
-    </section>
-  );
-}
-
-function ResolvedRow({ inc }: { inc: Incident }) {
-  const c = inc.counts;
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2.5 text-ink-3 last:border-0">
-      <CheckCircle2 className="h-4 w-4 text-ok" />
-      <span className="text-sm font-medium text-ink-2">{inc.destinationName}</span>
-      <span
-        className="min-w-0 truncate text-xs"
-        title={`${absoluteTime(inc.openedAt)} → ${inc.closedAt ? absoluteTime(inc.closedAt) : ""}`}
-      >
-        {timeAgo(inc.openedAt)} ago →{" "}
-        {inc.closedAt ? `${timeAgo(inc.closedAt)} ago` : "recently"}
-      </span>
-      <span className="ml-auto text-xs tnum">
-        {c.events} events · {c.deliveries} deliveries · all recovered
-      </span>
-    </div>
+      <footer className="panel-footer">
+        {c.failed > 0 && (
+          <Replay
+            count={c.failed}
+            id={inc.id}
+            name={inc.destinationName}
+            refresh={refresh}
+          />
+        )}
+        {!!c.overdue && <Wake />}
+        <Link to={link} className={buttonClass("secondary", "sm")}>
+          View affected events
+        </Link>
+        {!resolved && (
+          <Link
+            to={inc.paused ? "/destinations" : "/playground"}
+            className="action"
+          >
+            {inc.paused ? "Manage destination" : "Receiver controls"}{" "}
+            <ArrowRight size={15} />
+          </Link>
+        )}
+      </footer>
+    </article>
   );
 }
 
 export function IncidentsPage() {
-  const { data, loading, error, stale, needsAuth, refresh } = useIncidents();
-  const [target, setTarget] = useState<Incident | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const doReplay = async (inc: Incident) => {
-    setBusy(true);
-    setResult(null);
-    try {
-      const n = await replayIncident(inc.id);
-      setResult({
-        ok: true,
-        text: `${n} ${n === 1 ? "delivery" : "deliveries"} queued for retry to ${inc.destinationName}.`,
-      });
-      setTarget(null);
-      await refresh();
-    } catch (err) {
-      setResult({ ok: false, text: apiErrorMessage(err) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-7">
-        <PageHeader title="Incidents" subtitle="Loading incidents…" />
-        <SectionSkeleton />
-        <SectionSkeleton />
-      </div>
-    );
-  }
-  if (needsAuth) {
-    return <AccessScreen onAccess={refresh} />;
-  }
-  if (error && !data) {
-    return (
-      <div className="space-y-7">
-        <PageHeader title="Incidents" subtitle="Recovery workspace" />
-        <ErrorState resource="incidents" />
-      </div>
-    );
-  }
-  if (!data) return null;
-
-  const active = data.active;
-  const resolved = data.resolved;
-
+  const live = useLive<IncidentsData>("/api/incidents");
+  const {
+    data: { totals: t },
+  } = useDashboard();
   return (
-    <div className="space-y-8">
+    <div className="stack">
       <PageHeader
         title="Incidents"
-        subtitle={
-          active.length > 0
-            ? "Failures grouped by destination episode · one problem, not a hundred rows."
-            : resolved.length > 0
-              ? "No open incidents. Resolved episodes stay visible below."
-              : "When a destination starts failing, its deliveries group here automatically."
-        }
-        actions={
-          stale ? (
-            <Button size="sm" variant="secondary" onClick={() => void refresh()}>
-              Last known state · retry
-            </Button>
-          ) : undefined
-        }
+        subtitle="One recovery decision per affected app."
       />
-
-      {result && (
-        <p
-          role="status"
-          className={cn(
-            "rounded-sm border-l-2 px-3 py-2 text-xs",
-            result.ok
-              ? "border-ok bg-ok-soft text-ink-2"
-              : "border-danger bg-danger-soft text-ink-2",
+      {live.stale && (
+        <div role="alert" className="notice">
+          Showing the last known incident history.
+        </div>
+      )}
+      {!!(t.unmatched || t.overdue) && (
+        <div className="notice">
+          <TriangleAlert size={17} />
+          {!!t.overdue && (
+            <Link className="action" to="/events?status=overdue">
+              {t.overdue} overdue
+            </Link>
           )}
-        >
-          {result.text}
-        </p>
+          {!!t.unmatched && (
+            <Link className="action" to="/events?status=unmatched">
+              {t.unmatched} without a route
+            </Link>
+          )}
+        </div>
       )}
-
-      {active.length > 0 ? (
-        <section aria-label="Active incidents" className="space-y-5">
-          <SectionLabel>Active</SectionLabel>
-          {active.map((inc) => (
-            <IncidentBlock key={inc.id} inc={inc} onReplay={setTarget} />
-          ))}
-        </section>
-      ) : resolved.length > 0 ? (
-        <EmptyState
-          icon={<CheckCircle2 />}
-          headline="Nothing needs intervention"
-          detail="No open episodes. When a destination degrades, undropped groups every affected delivery here with its own recovery progress · resolved episodes below are history, not a live problem."
-        />
+      {live.loading ? (
+        <SectionSkeleton />
+      ) : !live.data ? (
+        <ErrorState resource="incidents" retry={live.refresh} />
       ) : (
-        <EmptyState
-          icon={<CheckCircle2 />}
-          headline="No open incidents"
-          detail="When a destination starts failing, its deliveries group here automatically. Send events from the playground to watch an episode form and recover."
-        />
+        <>
+          {live.data.active.length ? (
+            live.data.active.map((inc) => (
+              <Episode key={inc.id} inc={inc} refresh={live.refresh} />
+            ))
+          ) : (
+            <div className="panel empty">
+              <CheckCircle2 className="text-ok mx-auto mb-3" size={30} />
+              <h2>No open incidents</h2>
+              <p className="hint mt-2">
+                Failed deliveries will be grouped here by destination.
+              </p>
+              <Link to="/playground" className="action mt-4">
+                Simulate an outage <ArrowRight size={15} />
+              </Link>
+            </div>
+          )}
+          {!!live.data.resolved.length && (
+            <section className="panel">
+              <div className="section-head">
+                <h2>Resolved incidents</h2>
+              </div>
+              {live.data.resolved.map((i) => (
+                <Link
+                  key={i.id}
+                  className="history"
+                  to={
+                    "/events?incident=" +
+                    i.id +
+                    "&destination=" +
+                    i.destinationId
+                  }
+                >
+                  <AppIcon name={i.destinationName} />
+                  <b>{display(i.destinationName)}</b>
+                  <span className="hint">
+                    {i.counts.delivered - (i.counts.manual ?? 0)} automatic ·{" "}
+                    {i.counts.manual ?? 0} replayed
+                  </span>
+                  <time>{absoluteTime(i.closedAt!)}</time>
+                  <ArrowRight size={16} />
+                </Link>
+              ))}
+            </section>
+          )}
+        </>
       )}
-
-      {resolved.length > 0 && (
-        <section aria-label="Resolved incidents">
-          <SectionLabel>Resolved · history preserved</SectionLabel>
-          <div className="rounded-md border border-line bg-surface">
-            {resolved.map((inc) => (
-              <ResolvedRow key={inc.id} inc={inc} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      <Dialog
-        open={target !== null}
-        onOpenChange={(open) => {
-          if (!open) setTarget(null);
-        }}
-        title="Replay failed deliveries?"
-        description={
-          target
-            ? `Exactly ${target.counts.failed} failed deliveries to ${target.destinationName} will be re-sent as a new retry cycle. Deliveries already delivered or currently succeeding are not touched. Deliveries may arrive more than once · destinations should deduplicate by delivery id.`
-            : ""
-        }
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setTarget(null)}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => void doReplay(target!)}
-              disabled={busy}
-            >
-              {busy ? "Replaying…" : `Replay ${target?.counts.failed ?? 0}`}
-            </Button>
-          </>
-        }
-      />
     </div>
   );
 }

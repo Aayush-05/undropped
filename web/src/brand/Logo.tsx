@@ -1,30 +1,25 @@
-import { cn } from "../lib/cn";
-
-/** The undropped mark: an event (dot) held in a catch basin (bracket). */
-export function Mark({ className }: { className?: string }) {
+export function Mark({ className = "" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={cn("h-4 w-4", className)} aria-hidden="true">
+    <svg
+      aria-hidden="true"
+      className={className}
+      viewBox="0 0 40 40"
+      fill="none"
+    >
+      <rect width="40" height="40" rx="12" fill="#e95317" />
       <path
-        d="M6 4v9a6 6 0 0 0 12 0V4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.4"
+        d="M10 12v9a10 10 0 0 0 20 0v-9"
+        stroke="white"
+        strokeWidth="4.5"
         strokeLinecap="round"
       />
-      <circle cx="12" cy="8.5" r="2.6" fill="var(--color-accent)" />
+      <path
+        d="M20 9v10m-4-3 4 4 4-4"
+        stroke="white"
+        strokeWidth="3.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
-  );
-}
-
-export function Wordmark({ className }: { className?: string }) {
-  return (
-    <span
-      className={cn(
-        "font-sans text-sm font-semibold tracking-tight text-ink",
-        className,
-      )}
-    >
-      undropped
-    </span>
   );
 }

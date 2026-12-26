@@ -1,83 +1,75 @@
 import { useState } from "react";
-import { api, ApiError } from "../../api/client.js";
+import { api, ApiError } from "../../api/client";
 import { Mark } from "../../brand/Logo";
 import { Button } from "./Button";
 import { Input } from "./Field";
-import { cn } from "../../lib/cn";
-
-/**
- * The production demo gate. The access code is validated SERVER-SIDE;
- * this screen only collects it and establishes the HttpOnly session
- * cookie. Nothing about the code is embedded in this bundle.
- */
+import { ArrowRight, LockKeyhole } from "lucide-react";
 export function AccessScreen({ onAccess }: { onAccess: () => Promise<void> }) {
-  const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
+  const [code, set] = useState(""),
+    [busy, wait] = useState(false),
+    [error, fail] = useState("");
+  async function login() {
+    wait(true);
+    fail("");
     try {
-      await api.post("/api/session", { code });
+      await api.post("/api/session", { code: code.trim() });
       await onAccess();
-    } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 401
-          ? "Incorrect access code."
-          : "Could not reach the server · try again.",
+    } catch (e) {
+      fail(
+        e instanceof ApiError && e.status === 401
+          ? "Incorrect code. Check the code in the submission."
+          : "Couldn’t connect. Try again.",
       );
     } finally {
-      setBusy(false);
+      wait(false);
     }
-  };
-
+  }
   return (
-    <div className="flex min-h-[70vh] items-center justify-center px-4">
-      <div className="w-full max-w-sm rounded-md border border-line bg-surface p-6">
-        <div className="flex items-center gap-2.5 text-ink">
-          <Mark className="h-5 w-5" />
-          <span className="text-sm font-semibold tracking-tight">undropped</span>
+    <main className="auth grid-paper">
+      <form
+        className="panel"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void login();
+        }}
+      >
+        <div className="brand mb-10">
+          <Mark className="size-9" />
+          Undropped
         </div>
-        <h1 className="mt-5 text-lg font-semibold tracking-tight text-ink">
-          Demo access
-        </h1>
-        <p className="mt-1.5 text-sm text-ink-2">
-          This evaluation deployment is protected. Enter the access code
-          provided with the submission.
+        <h1 className="page-title">Open the demo</h1>
+        <p className="hint mt-3 mb-6">
+          Follow a payment across three apps, simulate an outage and recover
+          missed webhooks.
         </p>
-        <form
-          className="mt-5 space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
+        <label className="field">
+          Access code
+          <Input
+            type="password"
+            autoComplete="current-password"
+            aria-label="Demo access code"
+            autoFocus
+            value={code}
+            onChange={(e) => set(e.target.value)}
+          />
+        </label>
+        {error && (
+          <p role="alert" className="mt-3 text-danger">
+            {error}
+          </p>
+        )}
+        <Button
+          disabled={busy || !code.trim()}
+          variant="primary"
+          className="w-full mt-5"
         >
-          <label className="block">
-            <span className="text-xs font-medium text-ink-2">Access code</span>
-            <Input
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              autoFocus
-              className={cn("mt-1.5 font-mono", error && "border-danger")}
-              aria-label="Demo access code"
-            />
-          </label>
-          {error && (
-            <p role="alert" className="text-xs text-danger">
-              {error}
-            </p>
-          )}
-          <Button
-            type="submit"
-            variant="primary"
-            className="w-full"
-            disabled={busy || !code.trim()}
-          >
-            {busy ? "Checking…" : "Enter"}
-          </Button>
-        </form>
-      </div>
-    </div>
+          {busy ? "Checking…" : "Enter workspace"} <ArrowRight size={16} />
+        </Button>
+        <p className="flex gap-2 items-center mt-5 text-sm text-ink-3">
+          <LockKeyhole size={15} />
+          Use the code included with the submission.
+        </p>
+      </form>
+    </main>
   );
 }

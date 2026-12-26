@@ -5,14 +5,12 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "./styles/global.css";
 import App from "./App";
-import { FixtureProvider } from "./fixtures/store";
+import "./styles/product.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
-      <FixtureProvider>
-        <App />
-      </FixtureProvider>
+      <App />
     </BrowserRouter>
   </StrictMode>,
 );

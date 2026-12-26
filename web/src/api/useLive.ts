@@ -1,94 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "./client.js";
+import { api, ApiError } from "./client";
 
-/**
- * Live data synchronization · deliberately boring, per the master prompt:
- * visibility-aware polling with no overlapping requests. Failed polls
- * keep the last known data and mark it stale rather than flashing an
- * error over a working screen; success clears the flag.
- *
- * Not real-time push: that would add infrastructure this product does
- * not need at demo scale. Polling every 3s keeps retry countdowns and
- * recovery progress current without hammering the API.
- */
-export interface LiveState<T> {
-  data: T | null;
-  /** True only before the first successful load for the current path. */
-  loading: boolean;
-  error: string | null;
-  /** Last known data, but a refresh just failed. */
-  stale: boolean;
-  /** The server requires the demo access code (production gate). */
-  needsAuth: boolean;
-  refresh: () => Promise<void>;
-}
-
-interface State<T> {
-  data: T | null;
-  loading: boolean;
-  error: string | null;
-  stale: boolean;
-  needsAuth: boolean;
-}
-
-const IDLE: State<never> = {
-  data: null,
-  loading: false,
-  error: null,
-  stale: false,
-  needsAuth: false,
-};
-
-export function useLive<T>(path: string | null, intervalMs = 3000): LiveState<T> {
-  const [state, setState] = useState<State<T>>(
-    path ? { data: null, loading: true, error: null, stale: false, needsAuth: false } : IDLE,
-  );
-
-  const inflight = useRef(false);
-  const pathRef = useRef(path);
-  pathRef.current = path;
-
+export function useLive<T>(path: string | null, interval = 3000) {
+  const [state, set] = useState<{
+    path: string | null;
+    data: T | null;
+    error?: string;
+    needsAuth?: boolean;
+  }>({ path: null, data: null });
+  const serial = useRef(0);
   const refresh = useCallback(async () => {
-    const p = pathRef.current;
-    if (!p || inflight.current) return;
-    inflight.current = true;
+    if (!path) return;
+    const request = ++serial.current;
     try {
-      const data = await api.get<T>(p);
-      setState({ data, loading: false, error: null, stale: false, needsAuth: false });
+      const data = await api.get<T>(path);
+      if (request === serial.current) set({ path, data });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setState({ data: null, loading: false, error: null, stale: false, needsAuth: true });
-      } else {
-        setState((s) => ({
-          data: s.data,
-          loading: false,
-          error: "Could not reach the undropped server.",
-          stale: s.data !== null,
-          needsAuth: false,
+      if (request !== serial.current) return;
+      if (err instanceof ApiError && err.status === 401)
+        set({ path, data: null, needsAuth: true });
+      else
+        set((s) => ({
+          path,
+          data: s.path === path ? s.data : null,
+          error: err instanceof Error ? err.message : "Request failed.",
         }));
-      }
-    } finally {
-      inflight.current = false;
     }
-  }, []);
-
+  }, [path]);
   useEffect(() => {
-    if (!path) {
-      setState(IDLE);
-      return;
+    let done = false;
+    let timer: number;
+    const poll = async () => {
+      await refresh();
+      if (!done) timer = window.setTimeout(poll, interval);
+    };
+    const resume = () => {
+      if (!document.hidden) void refresh();
+    };
+    if (path) {
+      void poll();
+      document.addEventListener("visibilitychange", resume);
     }
-    setState((s) => ({
-      ...s,
-      loading: s.data === null,
-      error: null,
-      stale: false,
-    }));
-    void refresh();
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, intervalMs);
-    return () => window.clearInterval(id);
-  }, [path, intervalMs, refresh]);
-
-  return { ...state, refresh };
+    return () => {
+      done = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [path, interval, refresh]);
+  const current =
+    path === state.path
+      ? state
+      : { data: null, error: undefined, needsAuth: false };
+  return {
+    ...current,
+    loading: !!path && !current.data && !current.error && !current.needsAuth,
+    stale: !!current.data && !!current.error,
+    refresh,
+  };
 }

@@ -5,18 +5,10 @@
  */
 
 export type DeliveryStatus =
-  | "delivered"
-  | "awaiting_retry"
-  | "failed"
-  | "in_flight"
-  | "pending";
+  "delivered" | "awaiting_retry" | "failed" | "in_flight" | "pending";
 
 export type AttemptOutcome =
-  | "success"
-  | "retryable"
-  | "non_retryable"
-  | "timeout"
-  | "network_error";
+  "success" | "retryable" | "non_retryable" | "timeout" | "network_error";
 
 export interface Attempt {
   id: string;
@@ -74,17 +66,15 @@ export interface Incident {
   status: IncidentStatus;
   openedAt: string;
   closedAt?: string;
-  counts: IncidentCounts;
+  counts: IncidentCounts & { manual?: number; overdue?: number };
+  paused?: boolean;
+  nextAt?: string;
   lastFailure?: { at: string; reason: string };
   lastSuccessAt?: string;
 }
 
 export type DestinationHealth =
-  | "healthy"
-  | "degraded"
-  | "failing"
-  | "paused"
-  | "idle";
+  "healthy" | "degraded" | "failing" | "paused" | "idle";
 
 export interface Destination {
   id: string;
@@ -98,6 +88,7 @@ export interface Destination {
   lastDeliveryAt?: string;
   lastFailure?: { at: string; reason: string };
   counts24h: {
+    pending?: number;
     delivered: number;
     inFlight: number;
     awaitingRetry: number;

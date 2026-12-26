@@ -1,32 +1,19 @@
 import { useState } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Pause, Play, Plus } from "lucide-react";
 import { PageHeader } from "../components/ui/PageHeader";
-import { StatusChip } from "../components/ui/Status";
+import { AppIcon, display, Pill } from "../components/Delivery";
+import { useDashboard } from "../components/layout/AppShell";
 import { Button } from "../components/ui/Button";
 import { CopyButton } from "../components/ui/CopyButton";
 import { Dialog } from "../components/ui/Dialog";
 import { Input, Select } from "../components/ui/Field";
-import { ErrorState } from "../components/ui/ErrorState";
-import { AccessScreen } from "../components/ui/AccessScreen";
-import { SectionSkeleton } from "../components/ui/Skeleton";
 import {
-  RowMenu,
-  RowMenuContent,
-  RowMenuItem,
-  RowMenuTrigger,
-} from "../components/ui/RowMenu";
-import {
-  useDestinations,
   createDestination,
   setDestinationPaused,
   apiErrorMessage,
   type DestinationDraft,
 } from "../api/data.js";
 import { healthMeta } from "../lib/status";
-import { timeAgo } from "../lib/time";
-
-const GRID =
-  "md:grid md:grid-cols-[minmax(0,2.6fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_auto] md:items-center md:gap-4";
 
 function AddDestinationDialog({
   open,
@@ -37,6 +24,7 @@ function AddDestinationDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: () => Promise<void>;
 }) {
+  const { data } = useDashboard();
   const [draft, setDraft] = useState<DestinationDraft>({
     name: "",
     url: "",
@@ -59,7 +47,13 @@ function AddDestinationDialog({
       });
       await onCreated();
       onOpenChange(false);
-      setDraft({ name: "", url: "", eventFilter: null, timeoutMs: 5000, concurrency: 5 });
+      setDraft({
+        name: "",
+        url: "",
+        eventFilter: null,
+        timeoutMs: 5000,
+        concurrency: 5,
+      });
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -106,12 +100,30 @@ function AddDestinationDialog({
         </label>
         <label className="block">
           <span className="text-xs font-medium text-ink-2">URL</span>
-          <Input
-            value={draft.url}
-            onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
-            placeholder="https://your-service.example/webhook"
-            className="mt-1.5 font-mono text-xs"
-          />
+          {data.sandbox ? (
+            <Select
+              className="mt-1.5"
+              value={draft.url}
+              onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+            >
+              <option value="">Choose a simulated receiver</option>
+              {["sim-ok", "sim-slow", "sim-fail"].map((key) => (
+                <option
+                  key={key}
+                  value={new URL(data.ingestUrl).origin + "/simulators/" + key}
+                >
+                  {display(key)}
+                </option>
+              ))}
+            </Select>
+          ) : (
+            <Input
+              value={draft.url}
+              onChange={(e) => setDraft((d) => ({ ...d, url: e.target.value }))}
+              placeholder="https://your-service.example/webhook"
+              className="mt-1.5 font-mono text-xs"
+            />
+          )}
         </label>
         <label className="block">
           <span className="text-xs font-medium text-ink-2">
@@ -122,7 +134,7 @@ function AddDestinationDialog({
             onChange={(e) =>
               setDraft((d) => ({ ...d, eventFilter: e.target.value || null }))
             }
-            placeholder="payment_intent.,charge."
+            placeholder="playground.payment.,playground.refund."
             className="mt-1.5 font-mono text-xs"
           />
         </label>
@@ -144,16 +156,21 @@ function AddDestinationDialog({
             </Select>
           </label>
           <label className="flex-1">
-            <span className="text-xs font-medium text-ink-2">Concurrent deliveries</span>
+            <span className="text-xs font-medium text-ink-2">
+              Concurrent deliveries
+            </span>
             <Input
               type="number"
               min={1}
-              max={50}
+              max={5}
               value={draft.concurrency}
               onChange={(e) =>
                 setDraft((d) => ({
                   ...d,
-                  concurrency: Math.max(1, Math.min(50, Number(e.target.value) || 1)),
+                  concurrency: Math.max(
+                    1,
+                    Math.min(5, Number(e.target.value) || 1),
+                  ),
                 }))
               }
               className="mt-1.5"
@@ -166,9 +183,9 @@ function AddDestinationDialog({
           </p>
         )}
         <p className="text-xs text-ink-3">
-          In demo mode, destination URLs are restricted to undropped’s
-          simulated endpoints. Self-hosted deployments can deliver to any URL
-          behind SSRF guards.
+          In demo mode, destination URLs are restricted to undropped’s simulated
+          endpoints. Self-hosted deployments can deliver to any URL behind SSRF
+          guards.
         </p>
       </div>
     </Dialog>
@@ -176,188 +193,110 @@ function AddDestinationDialog({
 }
 
 export function DestinationsPage() {
-  const { data, loading, error, stale, needsAuth, refresh } = useDestinations();
-  const [addOpen, setAddOpen] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-
-  const togglePaused = async (id: string, paused: boolean) => {
-    setActionError(null);
+  const { data, refresh } = useDashboard();
+  const [add, setAdd] = useState(false),
+    [busy, setBusy] = useState(""),
+    [error, fail] = useState("");
+  async function toggle(id: string, paused: boolean) {
+    setBusy(id);
+    fail("");
     try {
       await setDestinationPaused(id, paused);
       await refresh();
-    } catch (err) {
-      setActionError(apiErrorMessage(err));
+    } catch (e) {
+      fail(apiErrorMessage(e));
+    } finally {
+      setBusy("");
     }
-  };
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-7">
-        <PageHeader title="Destinations" subtitle="Loading destinations…" />
-        <SectionSkeleton />
-        <SectionSkeleton />
-        <SectionSkeleton />
-      </div>
-    );
   }
-  if (needsAuth) {
-    return <AccessScreen onAccess={refresh} />;
-  }
-  if (error && !data) {
-    return (
-      <div className="space-y-7">
-        <PageHeader title="Destinations" subtitle="Destination management" />
-        <ErrorState resource="destinations" />
-      </div>
-    );
-  }
-  const destinations = data ?? [];
-
   return (
-    <div className="space-y-5">
+    <div className="stack">
       <PageHeader
         title="Destinations"
-        subtitle="Each accepted event fans out to every active destination independently · one slow or failing destination never blocks the others."
+        subtitle="Each matching app gets its own delivery and retry history."
         actions={
-          <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
-            <Plus className="h-3.5 w-3.5" />
+          <Button variant="primary" onClick={() => setAdd(true)}>
+            <Plus size={17} />
             Add destination
           </Button>
         }
       />
-
-      {stale && (
-        <p className="rounded-sm border-l-2 border-warn bg-warn-soft px-3 py-2 text-xs text-ink-2">
-          Can’t reach the server right now · showing the last known state.
+      {error && (
+        <p role="alert" className="notice">
+          {error}
         </p>
       )}
-      {actionError && (
-        <p className="rounded-sm border-l-2 border-danger bg-danger-soft px-3 py-2 text-xs text-ink-2">
-          {actionError}
-        </p>
-      )}
-
-      <div className={GRID}>
-        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
-          Destination
-        </span>
-        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
-          Health
-        </span>
-        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
-          Deliveries
-        </span>
-        <span className="hidden text-2xs font-medium uppercase tracking-widest text-ink-3 md:block">
-          Config
-        </span>
-        <span className="hidden w-8 md:block" aria-hidden="true" />
-      </div>
-
-      <div className="overflow-hidden rounded-md border border-line bg-surface">
-        {destinations.map((d) => {
+      <section className="panel">
+        {data.destinations.map((d) => {
+          const c = d.counts24h;
           const meta = healthMeta(d.health);
-          const failingNow = d.health === "failing" || d.health === "degraded";
           return (
-            <div
-              key={d.id}
-              className={`${GRID} flex-col gap-1.5 border-b border-line px-4 py-2.5 last:border-0 md:flex-row md:gap-4 md:py-3.5`}
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink" title={d.name}>
-                  {d.name}
-                  {d.paused && (
-                    <span className="ml-2 rounded-sm bg-subtle-2 px-1.5 py-0.5 text-2xs text-ink-2">
-                      paused
-                    </span>
-                  )}
-                </p>
-                <p className="mt-0.5 flex items-center gap-1">
-                  <span className="min-w-0 truncate font-mono text-2xs text-ink-3" title={d.url}>
-                    {d.url}
-                  </span>
-                  <CopyButton value={d.url} title="Copy URL" />
-                </p>
-                <p className="mt-0.5 font-mono text-2xs text-ink-3" title={d.eventFilter ?? undefined}>
-                  {d.eventFilter
-                    ? d.eventFilter.split(",").join(" · ")
-                    : "all events"}
-                </p>
+            <article key={d.id} className="dest">
+              <div className="flex gap-3 items-center flex-wrap">
+                <AppIcon name={d.name} />
+                <h2 className="break-all">{display(d.name)}</h2>
+                <Pill
+                  tone={
+                    d.paused
+                      ? "plain"
+                      : c.failed
+                        ? "bad"
+                        : c.awaitingRetry
+                          ? "waiting"
+                          : c.delivered
+                            ? "good"
+                            : "plain"
+                  }
+                >
+                  {c.awaitingRetry && !d.paused && !c.failed
+                    ? "Retrying"
+                    : meta.label}
+                </Pill>
+                <Button
+                  className="ml-auto"
+                  size="sm"
+                  disabled={!!busy}
+                  onClick={() => toggle(d.id, !d.paused)}
+                >
+                  {d.paused ? <Play size={14} /> : <Pause size={14} />}
+                  {d.paused ? "Resume" : "Pause"}
+                </Button>
               </div>
-
-              <div className="min-w-0">
-                <StatusChip tone={meta.tone} label={meta.label} />
-                {d.lastFailure && (
-                  <p className="mt-0.5 text-xs">
-                    {failingNow ? (
-                      <>
-                        <span className="text-danger">{d.lastFailure.reason}</span>
-                        <span className="text-ink-3"> · last failure {timeAgo(d.lastFailure.at)} ago</span>
-                      </>
-                    ) : (
-                      <span className="text-ink-3">
-                        previous failure {timeAgo(d.lastFailure.at)} ago · recovered
-                      </span>
-                    )}
+              <div className="dest-info">
+                <div className="min-w-0">
+                  <div className="id-row">
+                    <code>{d.url}</code>
+                    <CopyButton title="Copy destination URL" value={d.url} />
+                  </div>
+                  <p className="hint break-all">
+                    Filter · {d.eventFilter || "All event types"}
                   </p>
-                )}
+                </div>
+                <div>
+                  <b>{c.delivered} delivered</b>
+                  <p className="hint">
+                    {(c.pending ?? 0) + c.awaitingRetry + c.inFlight}{" "}
+                    {d.paused ? "on hold" : "open"} · {c.failed} failed
+                  </p>
+                </div>
+                <div>
+                  <b>{d.timeoutMs / 1000}s timeout</b>
+                  <p className="hint">{d.concurrency} concurrent</p>
+                </div>
               </div>
-
-              <p className="text-xs text-ink-3 tnum">
-                {d.counts24h.delivered} delivered
-                {d.counts24h.inFlight > 0 && ` · ${d.counts24h.inFlight} in flight`}
-                {d.counts24h.awaitingRetry > 0 && (
-                  <span className="text-warn"> · {d.counts24h.awaitingRetry} retrying</span>
-                )}
-                {d.counts24h.failed > 0 && (
-                  <span className="text-danger"> · {d.counts24h.failed} failed</span>
-                )}
-              </p>
-
-              <p className="font-mono text-2xs text-ink-3">
-                {d.timeoutMs / 1000}s timeout · {d.concurrency} concurrent
-              </p>
-
-              <div className="flex md:w-8 md:justify-end">
-                <RowMenu>
-                  <RowMenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`Actions for ${d.name}`}
-                      className="rounded-sm p-1.5 text-ink-3 hover:bg-subtle hover:text-ink"
-                    >
-                      <MoreHorizontal className="h-4 w-4" />
-                    </button>
-                  </RowMenuTrigger>
-                  <RowMenuContent>
-                    <RowMenuItem
-                      onSelect={() => void togglePaused(d.id, !d.paused)}
-                    >
-                      <span>
-                        {d.paused ? "Resume" : "Pause"}
-                        <span className="mt-0.5 block text-2xs font-normal text-ink-3">
-                          {d.paused
-                            ? "Drains the queue · new and held deliveries resume flowing"
-                            : "Holds its deliveries as pending · nothing is discarded"}
-                        </span>
-                      </span>
-                    </RowMenuItem>
-                  </RowMenuContent>
-                </RowMenu>
-              </div>
-            </div>
+            </article>
           );
         })}
-      </div>
-
-      <p className="text-xs text-ink-3">
-        In demo mode, destination URLs are restricted to undropped’s simulated
-        endpoints. Self-hosted deployments can deliver to any URL behind SSRF
-        guards.
+      </section>
+      <p className="hint">
+        Pausing holds new deliveries in the queue. Resume to release them.{" "}
+        {data.sandbox
+          ? "This demo accepts only built-in receiver URLs."
+          : "Playground events only go to built-in receiver URLs."}
       </p>
-
       <AddDestinationDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
+        open={add}
+        onOpenChange={setAdd}
         onCreated={refresh}
       />
     </div>
